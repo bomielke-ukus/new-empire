@@ -3294,7 +3294,9 @@ fn the_computer_plays_its_side_of_a_shipped_scenario() {
 #[test]
 fn the_new_art_is_kept_at_once_and_drawn_from_the_next_start() {
     let mut app = app();
-    assert!(!app.settings.new_art);
+    // On out of the box; this start is one with it turned off.
+    assert!(app.settings.new_art);
+    app.settings.new_art = false;
     assert_eq!(app.atlas.colour_pages, 0, "off, the look is not read");
     let frames = app.atlas.frames().len();
     app.shell_action(ShellAction::ToggleNewArt);

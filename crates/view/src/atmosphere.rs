@@ -23,9 +23,9 @@
 use crate::ground::{noise_at, smoothstep, NOISE_PER_TILE};
 
 /// The haze's darker colour, sRGB 0 to 1: ink blue.
-pub const HAZE_DARK: [f32; 3] = [0.095, 0.105, 0.15];
+pub const HAZE_DARK: [f32; 3] = [0.17, 0.19, 0.26];
 /// The haze's lighter colour: a dusky parchment grey.
-pub const HAZE_LIGHT: [f32; 3] = [0.145, 0.14, 0.165];
+pub const HAZE_LIGHT: [f32; 3] = [0.25, 0.25, 0.29];
 /// The noise scales the haze is mottled at, multiples of
 /// [`NOISE_PER_TILE`]: about 20 and 6 tiles across.
 pub const HAZE_SCALES: [f32; 2] = [0.4, 1.3];

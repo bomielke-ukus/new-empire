@@ -11,8 +11,8 @@ set name exactly as in `assets/sprites` (`house`, `town_center_bronze`,
 replaces the indexed set of the same name, and a kind with any colour set
 loses all its indexed sets, of every age and architecture: it is drawn from
 its colour sets only (`docs/look/buildings.md`, "Which look"). Every other
-kind is drawn as before. Switched off (the default until the art is
-complete), `assets/look` is not read at all.
+kind is drawn as before. The new art is on by default; switched off in
+the settings, `assets/look` is not read at all.
 
 ## The manifest
 

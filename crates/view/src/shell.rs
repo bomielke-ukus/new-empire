@@ -2099,7 +2099,11 @@ mod tests {
     #[test]
     fn the_settings_screen_lists_every_control_with_its_key() {
         let atlas = Atlas::placeholder();
-        let mut settings = Settings::default();
+        // With the new art turned off: it is on out of the box.
+        let mut settings = Settings {
+            new_art: false,
+            ..Settings::default()
+        };
         let plain = settings_screen(&atlas, &input(), &settings, SettingsPage::Keys, None, None);
         assert!(find(&plain, ShellAction::SettingScale(-1)).enabled);
         assert!(find(&plain, ShellAction::SettingScale(1)).enabled);

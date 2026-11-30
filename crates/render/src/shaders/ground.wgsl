@@ -204,8 +204,8 @@ fn ground_colour(w: vec2<f32>, lod: f32) -> vec4<f32> {
 }
 
 // The atmosphere's sums that read the noise (`view::atmosphere`).
-const HAZE_DARK: vec3<f32> = vec3<f32>(0.095, 0.105, 0.15);
-const HAZE_LIGHT: vec3<f32> = vec3<f32>(0.145, 0.14, 0.165);
+const HAZE_DARK: vec3<f32> = vec3<f32>(0.17, 0.19, 0.26);
+const HAZE_LIGHT: vec3<f32> = vec3<f32>(0.25, 0.25, 0.29);
 const HAZE_SCALE_A: f32 = 0.4;
 const HAZE_SCALE_B: f32 = 1.3;
 const FEATHER: f32 = 0.4;

@@ -34,8 +34,8 @@ read at other scales.
 The fog's light per tile corner (`view::fog`) is interpolated over the
 ground as before: 0 never seen, 0.5 seen once, 1 in sight.
 
-- **Haze** where the light is 0: a mix of ink blue (0.095, 0.105, 0.15)
-  and dusky grey (0.145, 0.14, 0.165) by the noise at about 20 and 6 tiles
+- **Haze** where the light is 0: a mix of ink blue (0.17, 0.19, 0.26)
+  and dusky grey (0.25, 0.25, 0.29) by the noise at about 20 and 6 tiles
   across, in world space, so it pans with the map. Exactly the haze,
   whatever the ground under it.
 - **Feather**: known ground rises out of the haze as the light goes from 0

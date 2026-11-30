@@ -190,7 +190,7 @@ impl Default for Settings {
             hints_shown: BTreeMap::new(),
             letters: BTreeMap::new(),
             player_symbols: crate::symbols::PlayerSymbols::default(),
-            new_art: false,
+            new_art: true,
             atmosphere: true,
         }
     }
@@ -449,7 +449,7 @@ mod tests {
             crate::symbols::PlayerSymbols::Selected,
             "and before the symbols"
         );
-        assert!(!old.new_art, "and before the new art");
+        assert!(old.new_art, "and before the new art, which it now gets");
         let new_art = Settings {
             new_art: true,
             ..Settings::default()
