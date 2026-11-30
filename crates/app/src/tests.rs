@@ -364,7 +364,7 @@ fn a_retina_display_scales_the_hud_and_the_wheel_steps_whole_levels() {
         );
     }
     assert!(
-        app.over_hud(100.0, 1440.0 - 10.0) && !app.over_hud(100.0, 1440.0 - 300.0),
+        app.over_hud(100.0, 1440.0 - 10.0) && !app.over_hud(100.0, 1440.0 - 400.0),
         "the panel band is scaled too"
     );
     // Clicking a scaled button still works.
@@ -978,7 +978,7 @@ fn settings_are_edited_on_their_screen_kept_at_once_and_read_back() {
     app.settings_path = path.clone();
     app.replays_dir = scratch("settings-replays");
     app.apply_settings();
-    assert!(app.input.edge_scroll && app.ui_scale() == 1.0);
+    assert!(app.input.edge_scroll && app.ui_scale() == view::settings::DEFAULT_UI_SCALE);
     press(&mut app, ShellAction::Settings);
     assert_eq!(app.shell, Shell::Settings);
     press(&mut app, ShellAction::SettingScale(1));
@@ -1055,7 +1055,7 @@ fn settings_are_edited_on_their_screen_kept_at_once_and_read_back() {
     press(&mut app, ShellAction::Settings);
     press(&mut app, ShellAction::ResetSettings);
     assert_eq!(app.settings, Settings::default());
-    assert_eq!(app.ui_scale(), 1.0);
+    assert_eq!(app.ui_scale(), view::settings::DEFAULT_UI_SCALE);
     assert!(std::fs::read_to_string(&path).unwrap().contains("Space"));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&app.replays_dir);
