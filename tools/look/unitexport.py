@@ -55,7 +55,7 @@ SYNTH_DECAY = True
 # silhouette, as an outline would be painted.
 FILTER = 1.0                  # px (Blackman-Harris width)
 SHARPEN = (0.55, 0.8)         # unsharp mask: amount, gaussian sigma in px
-OUTLINE = 0.28                # how much the silhouette's rim pixels are darkened
+OUTLINE = 0.36                # how much the silhouette's rim pixels are darkened
 
 
 def _blur(x, sigma):
@@ -164,11 +164,25 @@ class Stage:
         sc.render.use_persistent_data = True
         self.out_dir = out_dir
         self.root = None
+        self.key = None
         self.marked = set()
+
+    def pose(self, figure, anim, i, facing):
+        """The figure in frame i of `anim` turned to `facing`: rebuilt only
+        when the frame changes or the figure is posed per facing
+        (Figure.facing_key), and turned by the facing's yaw plus the
+        figure's own offset for it (Figure.facing_yaw)."""
+        figure.facing = facing
+        key = (id(figure), anim, i, figure.facing_key(anim))
+        if self.root is None or key != self.key:
+            self.place(figure, anim, i)
+            self.key = key
+        self.turn(export.FACINGS[facing] + figure.facing_yaw(anim, facing))
 
     def place(self, figure, anim, i):
         """The figure in frame i of `anim`, replacing the last one."""
         self.clear()
+        self.key = None
         self.root = figure.build(anim, i, export.GREY)
         for ob in [self.root] + list(self.root.children_recursive):
             for c in ob.users_collection:
@@ -209,8 +223,7 @@ class Stage:
         self.root.rotation_euler = (0, 0, math.radians(yaw))
         bpy.context.view_layer.update()
 
-    def points(self, yaw):
-        self.turn(yaw)
+    def points(self):
         return export.subject_points()
 
     def border(self, frame, anchor):
@@ -274,10 +287,9 @@ def bounds(stage, figure, tiles=1):
     lo, hi = np.array([1e9, 1e9]), np.array([-1e9, -1e9])
     for a, n, *_ in drawn(figure):
         for i in range(n):
-            stage.place(figure, a, i)
             for f in FACING_ORDER:
-                (w, h), (ax, ay) = export.frame_for(stage.points(export.FACINGS[f]),
-                                                    stage.contact_dir, tiles)
+                stage.pose(figure, a, i, f)
+                (w, h), (ax, ay) = export.frame_for(stage.points(), stage.contact_dir, tiles)
                 lo = np.minimum(lo, (-ax, -ay))
                 hi = np.maximum(hi, (w - ax, h - ay))
     frame = tuple(int(v + (v % 2)) for v in (hi - lo))
@@ -340,11 +352,9 @@ def main(args, factory):
         for i in range(n):
             todo = [f for f in FACING_ORDER
                     if not os.path.exists(os.path.join(work, "%s_%s_%d.png" % (a, f, i)))]
-            if todo:
-                stage.place(figure, a, i)
             for f in todo:
                 t0 = time.time()
-                stage.turn(export.FACINGS[f])
+                stage.pose(figure, a, i, f)
                 stage.border(frame, anchor)
                 beauty, mask = stage.render("%s_%s_%d" % (a, f, i))
                 if a == "decay":
@@ -407,39 +417,57 @@ def main(args, factory):
     return 0
 
 
-def preview(name, out, only=None, samples=12):
+def find_figure(name):
+    """The figure factory `name` from whichever units module declares it."""
+    import importlib
+    for mod in ("units", "units_foot", "units_mounted", "units_naval"):
+        m = importlib.import_module(mod)
+        if name in getattr(m, "SETS", {}):
+            return getattr(m, name)
+    raise SystemExit("no unit set called %s" % name)
+
+
+def preview(name, out, only=None, samples=12, facings=None, frames=None):
     """A contact sheet of some of a figure's animations through the
     exporter's own scene, nothing written to assets (for working on a
-    figure):
+    figure; any units module's set):
 
-        /usr/bin/python3.13 tools/look/unitexport.py villager OUT.png [chop,mine]
+        /usr/bin/python3.13 tools/look/unitexport.py villager OUT.png [chop,mine] [S,N] [0,3]
     """
     import tempfile
-    import units
     tmp = tempfile.mkdtemp(prefix="look-unit-")
-    stage = Stage(samples, tmp)
-    fig = units.figure(name)
+    factory = find_figure(name)
+    set_scale(1)
+    stage = Stage(samples, tmp, getattr(getattr(factory, "figure", None), "water", False))
+    fig = factory()
     anims = [a for a in fig.animations if not only or a[0] in only]
     fig.animations = anims
     frame, anchor = bounds(stage, fig)
     export.camera(frame, anchor)
     grid, names = [], []
     for a, n, *_ in anims:
-        for f in FACING_ORDER:
+        for f in (facings or FACING_ORDER):
             row = []
-            for i in range(n):
-                stage.place(fig, a, i)
-                stage.turn(export.FACINGS[f])
+            for i in (frames or range(n)):
+                if i >= n:
+                    continue
+                stage.pose(fig, a, i, f)
                 stage.border(frame, anchor)
                 beauty, mask = stage.render("p")
                 row.append(export.finish(beauty, mask))
             grid.append(row)
             names.append("%s %s" % (a, f))
-    contact_sheet(out, grid, frame, anchor, names)
+    if getattr(fig, "water", False):
+        import units_naval
+        units_naval.sheet_over_water(out, grid, names, frame, anchor)
+    else:
+        contact_sheet(out, grid, frame, anchor, names)
     shutil.rmtree(tmp, ignore_errors=True)
     print("wrote", out)
 
 
 if __name__ == "__main__":
     import sys
-    preview(sys.argv[1], sys.argv[2], sys.argv[3].split(",") if len(sys.argv) > 3 else None)
+    arg = [(sys.argv[k].split(",") if len(sys.argv) > k and sys.argv[k] else None) for k in (3, 4, 5)]
+    preview(sys.argv[1], sys.argv[2], arg[0], facings=arg[1],
+            frames=[int(v) for v in arg[2]] if arg[2] else None)

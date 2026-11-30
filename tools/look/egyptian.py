@@ -14,6 +14,7 @@ import bpy
 import bmesh
 from mathutils import Vector
 
+import greek as _greek  # place_fires, and stages_fix through it
 import lib
 from lib import PAL, RED, BLUE, _lin, _obj, box, cyl, sphere, blob, empty, mat, mesh
 
@@ -587,12 +588,18 @@ def pennant(root, top, length, height, c, kind="pennant", dirv=(1, 1), wave=0.03
 
 
 def flagpole(root, x, y, h, player, z=0.0, r=0.035, flag=(0.55, 0.17), kind="pennant", seed=0,
-             bands=None, c="cedar", flag_drop=0.08):
+             bands=None, c="cedar", flag_drop=0.08, flags=True):
+    """A mast with a pennant (or banner) flying from it. `flags=False`: the
+    mast alone and an `attach_flag` point where the cloth's hoist would be,
+    for the game's animated flag (docs/look/buildings.md, "Flags")."""
     rod((x, y, z), (x, y, z + h), r, c, root, r_top=r * 0.55)
     for f in (0.08, 0.5):
         cyl(r * 1.25, 0.03, (x, y, z + h * f), M("bronze", metal=0.5, rough=0.4), parent=root,
             segs=8)
     lathe([(r * 0.7, 0), (r * 1.0, 0.035), (0, 0.11)], gold(), (x, y, z + h - 0.01), root, segs=8)
+    if not flags:
+        lib.attach("flag", (x, y, z + h - flag_drop), root)
+        return
     pennant(root, (x, y, z + h - flag_drop), flag[0], flag[1], player, kind, seed=seed,
             bands=bands)
 
@@ -1179,7 +1186,7 @@ def malqaf(root, x, y, z, w=0.36, d=0.42, h=0.34, c="white", player=None):
         box((0.035, 0.03, h), (x + s * w / 2, y - d / 2, z + h / 2), M("blue"), parent=root)
 
 
-def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """3x3: a walled villa / administrative compound."""
     r = empty("eg_town_center", loc, rot_z, parent)
     pad(r, 3, 3)
@@ -1288,7 +1295,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     # flag: a tall pole by the gate with a big banner
     box((0.16, 0.16, 0.14), (-1.12, -1.08, 0.07), M("stone_lt"), parent=r)
     flagpole(r, -1.12, -1.08, 3.3, player, 0.05, 0.04, (0.85, 0.50), kind="banner", seed=2,
-             bands=[(0.0, 0.36, player), (0.36, 0.5, "gold"), (0.5, 1.0, player)], flag_drop=0.1)
+             bands=[(0.0, 0.36, player), (0.36, 0.5, "gold"), (0.5, 1.0, player)], flag_drop=0.1, flags=flags)
     # jars and baskets
     jar(r, ax + 0.72, yA - 0.14, 0.0, 0.95, "terracotta", "white")
     jar(r, ax + 0.90, yA - 0.26, 0.0, 0.75, "white", "blue")
@@ -1526,7 +1533,7 @@ def chariot(root, loc, rot_z=0.0, player=RED, s=1.0):
     return e
 
 
-def barracks(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def barracks(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """2x2: a mudbrick fort yard: gate, chariot shed, shields and spears."""
     r = empty("eg_barracks", loc, rot_z, parent)
     pad(r, 2, 2)
@@ -1558,15 +1565,18 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     for k, dy in enumerate((-0.30, -0.02)):
         shield(r, xB + 0.035, by + dy + 0.01, 0.02, player, (0, -0.12, math.pi / 2), 1.0, k + 3)
     for k, dy in enumerate((0.26, 0.33, 0.40)):
-        spear(r, (xB + 0.14, by + dy, 0), (xB - 0.0, by + dy + 0.02, 1.05 + 0.04 * k))
+        spear(r, (xB + 0.07, by + dy, 0), (xB - 0.0, by + dy + 0.02, 1.05 + 0.04 * k))
     # standard on the roof
     sx_, sy_ = bx + 0.55, by - 0.10
     rod((sx_, sy_, zt), (sx_, sy_, zt + 1.5), 0.028, "cedar", r, r_top=0.02)
     box((0.30, 0.03, 0.035), (sx_, sy_, zt + 1.36), gold(), parent=r, rot=(0, 0, math.pi / 4))
     lathe([(0.0, 0), (0.12, 0.10), (0.13, 0.13), (0.0, 0.13)], gold(), (sx_, sy_, zt + 1.42), r,
           segs=14, scale=(1, 0.2, 1), rot=(0, 0, math.pi / 4))
-    pennant(r, (sx_, sy_, zt + 1.34), 0.50, 0.28, player, "banner", seed=1,
-            bands=[(0, 0.4, player), (0.4, 0.6, "gold"), (0.6, 1.0, player)])
+    if flags:
+        pennant(r, (sx_, sy_, zt + 1.34), 0.50, 0.28, player, "banner", seed=1,
+                bands=[(0, 0.4, player), (0.4, 0.6, "gold"), (0.6, 1.0, player)])
+    else:
+        lib.attach("flag", (sx_, sy_, zt + 1.34), r)
     # front yard wall with a gate (left) ...
     fh = 0.72
     gx = -0.45
@@ -1852,7 +1862,7 @@ def battered(root, sx, sy, h, loc, m, k=0.10):
 
 # --- watch tower ---------------------------------------------------------------
 
-def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """1x1: a battered sandstone tower with a linen-shaded lookout."""
     r = empty("eg_watch_tower", loc, rot_z, parent)
     pad(r, 1, 1)
@@ -1900,7 +1910,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
           (0.16, -0.16, zt + 0.0), r, segs=10)
     sphere(0.06, (0.16, -0.16, zt + 0.12), mat((1.0, 0.55, 0.12), emit=3.0), parent=r, segs=8,
            scale=(1, 1, 1.5))
-    flagpole(r, -0.24, 0.24, 1.15, player, zt + 0.62, 0.025, (0.50, 0.16), seed=3)
+    flagpole(r, -0.24, 0.24, 1.15, player, zt + 0.62, 0.025, (0.50, 0.16), seed=3, flags=flags)
     jar(r, 0.36, -0.40, z0, 0.6, "terracotta", "white")
     return r
 
@@ -2541,7 +2551,7 @@ def net(root, p0, p1, z0, z1):
          name="net")
 
 
-def dock(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def dock(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """3x3: a timber pier on palm-log piles over the water round an open berth
     with a moored boat; a reed boat-shed on the back, nets, fish, a flag.
     Built to stand wholly on the water (the game draws the water)."""
@@ -2613,13 +2623,13 @@ def dock(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     rod((-0.62, -1.05, zd + 1.40), (-0.62, -1.05, zd + 0.55), 0.004, "linen", r, segs=3)
     crate(r, -0.62, -1.05, zd + 0.32, 0.8, 0.0)
     box((0.12, 0.12, 0.12), (1.20, -1.30, zd + 0.06), M("stone_lt"), parent=r)
-    flagpole(r, 1.20, -1.30, 1.75, player, zd + 0.10, 0.03, (0.60, 0.20), seed=6)
+    flagpole(r, 1.20, -1.30, 1.75, player, zd + 0.10, 0.03, (0.60, 0.20), seed=6, flags=flags)
     return r
 
 
 # --- government centre -------------------------------------------------------------------
 
-def government_centre(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def government_centre(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """2x2: a palace, not a temple: no pylons. A broad white palace with a
     deep porch of six papyrus columns across its whole front, and on the
     porch roof the Window of Appearances, a balcony hung with the owner's
@@ -2671,7 +2681,7 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     # the palace roof: awning and wind-catcher, flags at its front corners
     malqaf(r, ax + 0.5, ay + 0.15, zt - 0.02, 0.34, 0.40, 0.36)
     for sx in (-1, 1):
-        flagpole(r, ax + sx * (aw / 2 - 0.08), yA + 0.08, 1.0, player, zt, 0.028, (0.5, 0.16), seed=sx + 3)
+        flagpole(r, ax + sx * (aw / 2 - 0.08), yA + 0.08, 1.0, player, zt, 0.028, (0.5, 0.16), seed=sx + 3, flags=flags)
     # sphinxes on the approach
     for sx in (-1, 1):
         e = _sub(r, (sx * 0.5, -0.78, z0 - 0.01), 0.0, 0.26, "sph")
@@ -2681,7 +2691,7 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
 
 # --- the wonder: the great pyramid ----------------------------------------------------------
 
-def wonder(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+def wonder(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     """5x5: the Great Pyramid, cased white with a gilded capstone, in its
     walled court: a mortuary chapel, a sphinx-lined causeway out through a
     pylon gate between obelisks, queens' pyramids, flags."""
@@ -2776,7 +2786,7 @@ def wonder(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     box((cw + 0.024, 0.504, 0.03), (cx, yf - 0.19, zc + 0.84), M("red"), parent=r)
     cavetto(r, cw + 0.02, 0.50, zc + 0.88, 0.10, 0.045, (cx, yf - 0.19), 0.08)
     for s in (-1, 1):
-        flagpole(r, cx + s * 0.84, yp - 0.04, 2.05, player, zc, 0.028, (0.48, 0.15), seed=s)
+        flagpole(r, cx + s * 0.84, yp - 0.04, 2.05, player, zc, 0.028, (0.48, 0.15), seed=s, flags=flags)
         box((0.11, 0.11, 0.10), (cx + s * 0.84, yp - 0.04, zc + 0.03), M("stone_lt"), parent=r)
 
     # the causeway, lined with sphinxes, and two obelisks at its foot
@@ -2973,9 +2983,23 @@ def palisade_wall(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, arm=None, j
         _palisade_post(r, player)
     else:
         _palisade_arm(r, arm)
+        _palisade_sill(r, arm)
     for j in joins:
         _palisade_arm(r, j)
+        _palisade_sill(r, j)
     return r
+
+
+def _palisade_sill(r, k):
+    """The Egyptian touch: the logs stand in a whitewashed mud sill with a
+    painted blue and yellow band, not in a heap of earth."""
+    u, ang, reach = wall_dir(k)
+    s0 = 0.14
+    L = reach - s0
+    c = (u[0] * (s0 + reach) / 2, u[1] * (s0 + reach) / 2)
+    box((L, 0.2, 0.16), (c[0], c[1], 0.08), mottle("white", 0.06, 5.0), rot=(0, 0, ang), parent=r, bevel=0.02)
+    box((L, 0.206, 0.035), (c[0], c[1], 0.1), M("blue"), rot=(0, 0, ang), parent=r)
+    box((L, 0.206, 0.015), (c[0], c[1], 0.128), M("yellow"), rot=(0, 0, ang), parent=r)
 
 
 def gate(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, line=0, open=False):
@@ -3130,33 +3154,38 @@ def showcase():
 
 # --- the sets the batch exporter makes (docs/look/buildings.md) ---------------------------
 
+
+# Every building with stages places its own fire points (greek.place_fires):
+# on roofs and upper walls, never at a wall's foot.
+_greek.with_fires(globals(), {'house': 3, 'town_center': 4, 'barracks': 3, 'watch_tower': 2, 'academy': 3, 'archery_range': 3, 'government_centre': 3, 'market': 3, 'siege_workshop': 3, 'stable': 3, 'storehouse': 3, 'dock': 3, 'wonder': 5, 'temple2': 3})
+
 _ARMS = {"arm": [{"arm": k} for k in range(8)]}
 
 SETS = {
-    "town_center_egyptian": dict(func="egyptian.town_center", cls="LargeBuilding", tiles=3, kwargs={},
+    "town_center_egyptian": dict(func="egyptian.town_center", cls="LargeBuilding", tiles=3, kwargs={"flags": False},
                                  fit=None),
     "house_egyptian": dict(func="egyptian.house", cls="MediumBuilding", tiles=2, kwargs={"variant": 0},
                            fit=None),
-    "barracks_egyptian": dict(func="egyptian.barracks", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
+    "barracks_egyptian": dict(func="egyptian.barracks", cls="MediumBuilding", tiles=2, kwargs={"flags": False}, fit=None),
     "temple_egyptian": dict(func="egyptian.temple2", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
-    "watch_tower_egyptian": dict(func="egyptian.watch_tower", cls="SmallBuilding", tiles=1, kwargs={},
+    "watch_tower_egyptian": dict(func="egyptian.watch_tower", cls="SmallBuilding", tiles=1, kwargs={"flags": False},
                                  fit=None),
     "academy_egyptian": dict(func="egyptian.academy", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "archery_range_egyptian": dict(func="egyptian.archery_range", cls="MediumBuilding", tiles=2, kwargs={},
                                    fit=None),
-    "dock_egyptian": dict(func="egyptian.dock", cls="LargeBuilding", tiles=3, kwargs={}, fit=None,
+    "dock_egyptian": dict(func="egyptian.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False}, fit=None,
                           stages="flat", fires=3),
     "farm_egyptian": dict(func="egyptian.farm", cls="MediumBuilding", tiles=2, kwargs={}, fit=None,
                           stages="flat"),
     "government_centre_egyptian": dict(func="egyptian.government_centre", cls="MediumBuilding", tiles=2,
-                                       kwargs={}, fit=None),
+                                       kwargs={"flags": False}, fit=None),
     "market_egyptian": dict(func="egyptian.market", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "siege_workshop_egyptian": dict(func="egyptian.siege_workshop", cls="MediumBuilding", tiles=2,
                                     kwargs={}, fit=None),
     "stable_egyptian": dict(func="egyptian.stable", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "storehouse_egyptian": dict(func="egyptian.storehouse", cls="MediumBuilding", tiles=2, kwargs={},
                                 fit=None),
-    "wonder_egyptian": dict(func="egyptian.wonder", cls="Wonder", tiles=5, kwargs={}, fit=None),
+    "wonder_egyptian": dict(func="egyptian.wonder", cls="Wonder", tiles=5, kwargs={"flags": False}, fit=None),
     "palisade_wall_egyptian": dict(func="egyptian.palisade_wall", cls="SmallBuilding", tiles=1, kwargs={},
                                    fit=None, anims=_ARMS),
     "stone_wall_egyptian": dict(func="egyptian.stone_wall", cls="SmallBuilding", tiles=1, kwargs={},

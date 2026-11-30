@@ -67,8 +67,43 @@ built the glyphs are coloured in the skin's four inks. Text is always
 drawn at a bake's own pixel size, never scaled, picked by the cap height
 the UI wants in device pixels (`7 × text scale × UI scale`), and every
 glyph lands on a whole device pixel: crisp at 1×, 1.25×, 1.5×, 2× and up.
-Advances are the hinter's whole pixels and the tracking and kerning are
-rounded, so the spacing is even.
+Advances are the face's own, fractional (the hinter's whole-pixel
+advances made a 9 px cap, the bake a 1.25x UI scale takes, 9% wider than
+the face is and cut labels that fit at 1x); the pen runs fractional and each
+glyph lands on the nearest whole pixel. The sans's tracking is rounded down
+(it would be a pixel a letter, 5% of the width, from a 10 px cap up), the
+kerning is rounded.
+
+### Size
+
+The small text is 7 HUD px of cap height, set at `7 x text scale x UI
+scale` device px. At the old default of 1x on a 2x display that is 14 device
+px, 7 pt: a footnote on a 13 to 14 inch MacBook (1.6 mm of cap height at
+arm's length; body text wants 2). The default HUD size is therefore 1.25
+(`DEFAULT_UI_SCALE`; the sizes are 100, 125, 150 and 200 %): the small text
+is a 9 px cap at 1x (18 device px on a 2x display, 2.0 mm) rather than 7
+(14), the large 18 rather than 14, and nothing in the layout moves, since a
+scale only multiplies what is drawn. The window's logical size is what
+matters: 1280 x 720 is 1024 x 576 HUD px at 1.25, and the settings panel
+(800 x 510), the controls overlay, the setup screen and the title (470 high)
+all fit it; at 1.5 they fit from about 1440 x 900 up. A settings file that
+has a HUD size keeps it. Considered and not chosen: a bigger bake for the
+small text alone (cap 9 at 1x) puts the words 29% wider than the old font's
+in boxes the old font sized, so labels would be cut; it is the same
+legibility as 1.25 for more breakage.
+
+| | cap 7 text | cap 14 text |
+| --- | --- | --- |
+| 1x display, HUD size 100 % (before) | 7 px | 14 px |
+| 1x display, 125 % (now) | 9 px | 18 px |
+| 2x display, 100 % (before) | 14 px | 28 px |
+| 2x display, 125 % (now) | 18 px | 35 px |
+| 2x display, 150 % | 21 px | 42 px |
+
+Tests: `command_buttons_hold_their_words_at_every_scale` (the build and
+train buttons' words fit at device scales 1, 1.25, 1.5, 2 and 2.5, in HUD
+windows 1280 x 720 and 1024 x 576), and the width check in
+`the_painter_measures_fits_and_sets_text_on_the_pixel_grid` at every scale.
 
 Layout keeps measuring as it always did: a panel's size, a button's
 width, a briefing's line count come from the old font's metrics
@@ -98,10 +133,11 @@ standing over the world casts a soft drop shadow.
   with a pewter edge and muted text. A button newly opened by a technology
   has an ochre halo round it. (The UI has no pressed state of its own; a
   click acts at once.)
-- **Chips**: terracotta with cream text for a warning (a full house, a
-  farm without wood, a refused reason in a tooltip, an error on a screen);
-  the terracotta wash for a flashed resource; ochre for the idle count and
-  the F1 hint.
+- **Chips**: terracotta with cream text for a warning (a refused reason in
+  a tooltip, an error on a screen); the terracotta wash for a flashed
+  resource; ochre for a newly opened button's halo. A chip in the
+  resource bar would say "click me", and nothing in the bar is clicked, so
+  the bar has none (see the HUD).
 - **Trough**: a sunken dark bronze-brown, for bars, key caps, the minimap's
   well and the setup screen's preview.
 
@@ -110,10 +146,15 @@ standing over the world casts a soft drop shadow.
 - **Resource bar**: a parchment band. Each resource's own new art (the
   berry bush, a tree, the stone and gold mines, area-filtered to icon
   size) stands for its name beside its count in the serif, the worker
-  count small after it; then population, idle villagers (an ochre chip),
-  the civilization and age, warnings (terracotta chips) and the F1 hint.
-  It reflows as before when the window is narrow. Without the icons
-  (no new art), the names are written.
+  count small after it; then population, idle villagers, the civilization
+  and age, warnings and the F1 hint. It reflows as before when the window is
+  narrow. Without the icons (no new art), the names are written. The rule
+  for the bar: boxes are for what can be clicked (hover state and all), and
+  nothing here can, so it is text. What wants attention (a full house, idle
+  villagers, a farm without wood) is rubric after a small terracotta dot;
+  the hint to press F1 is small and muted; only a resource the last click
+  fell short of takes a terracotta wash while it flashes. (The old UI
+  keeps its boxes.)
 - **Selection panel**: the name in the serif, the facts in the sans, the
   health as a bar in a trough (malachite, red ochre under half). The
   production queue's boxes are stone buttons with each unit's own picture,
@@ -121,7 +162,11 @@ standing over the world casts a soft drop shadow.
   letter.
 - **Command grid**: stone buttons. A build or train button at least 80
   HUD px wide shows the building's or unit's own idle frame, in the
-  player's colour, at the left; the label and cost beside it; the key on a
+  player's colour, at the left at the button's full height (26 of 30 HUD
+  px, up to 36 wide; a figure is narrow), the label and cost beside it,
+  which move over only as far as the picture is wide (if the words would
+  not fit beside the large picture, the smaller one, 22 px as the
+  production queue's, is used); the key on a
   small dark key cap at the bottom right, the key the player bound it to.
   Narrower buttons keep the label alone. Stop, stances, formations and
   technologies keep their words.
@@ -137,18 +182,33 @@ standing over the world casts a soft drop shadow.
   (Measured: over the same frame, no pixel the old HUD left showing is
   covered by the skin's; only the soft shadows darken the world's edge by
   a few steps.)
-- **Health bars over the world**: small troughs with the bar inside.
+- **Health bars over the world**: small troughs with the bar inside, set
+  in a cream ring with a dark edge: a low health bar is red and so are
+  the roofs it stands over, and a plain dark trough was lost on them.
+  Construction bars are gold in the same frame; the selection panel's bar
+  stands on parchment and needs no ring.
 - **Banner**: a panel with the serif title in rubric; its subtitle stands
   on a plate so it reads over the world.
 - **Overlays** (controls, performance, objectives, the narrator, the cheat
-  line): panels and plates.
+  line): panels and plates. The controls overlay's panel is as wide as its
+  columns need (at least 660 HUD px; the Town Center's line was cut in the
+  old face's columns), its key column as wide as its longest key; a lone
+  period or comma is written PERIOD or COMMA.
 
 ## The screens
 
 The title, setup, load, settings (both pages), campaigns, briefing, pause,
 results and the scenario editor's strips all use the same panel, buttons,
-warnings and type; a screen with no world behind it stands on a dark warm
-backdrop. The title screen's panel keeps the old one's width (sized by the
+warnings and type; the setup, load and replays, settings and the scenario editor's front
+door stand over the same live diorama as the title and the campaigns, dimmed
+by a warm dark wash (`skin::DIM`) and darkened towards the window's edge in
+ten nested bands (`skin::VIGNETTE`), so the panel is the bright thing and
+the screen is still in the game's world (`Sheet::backdrop_dim`; the app
+shows the diorama behind them with the new art on, mapview with `--look 1`;
+the layout does not depend on it, and without the diorama the backdrop is a
+flat dark warm field). The key values on the settings screen are key caps
+(a trough with cream text), the period, comma, equals, minus, slash and
+semicolon with their names beside the sign. The title screen's panel keeps the old one's width (sized by the
 old font), and the title is the serif at 3.75 times the text size, a step
 under the old title's four, so that its wider capitals keep a margin
 inside it. The step buttons' minus and plus (setup, settings) are drawn as
@@ -163,13 +223,17 @@ as its golden image does.
 
 ## Icons
 
-An icon is the new art itself, never drawn for the UI: the frame the
+An icon is the new art itself (stone and gold, below, the exception): the frame the
 world shows, area-filtered down when the atlas is built, once for each of
 the first four device scales (1, 1.25, 1.5, 2; larger scales use the 2×
 one) so it is never resampled again on the way to the screen.
 
-- A **resource** is its node: the berry bush for food, a tree for wood,
-  the stone and gold mines. Shown in the resource bar in place of the
+- A **resource** is its node: the berry bush for food, a tree for wood;
+  stone and gold are drawn instead (`skin::drawn_icon`): the mines' own
+  art is a pale cloud and a dark rock at icon size. Stone is three cut
+  blocks, gold a heap of ingots, each a prism seen from above (a top and two
+  sides, an edge round every face) supersampled 6 x 6 a device pixel at each
+  icon scale. Shown in the resource bar in place of the
   word, only when all four exist (with the new art off, or a set
   missing, the words are written as before).
 - A **unit or building** is its idle frame, facing the viewer, in the
@@ -196,8 +260,6 @@ UI chrome, and they stay as they were.
 - The minimap's picture and its marks (only its well is the skin's), and
   everything drawn in the world: selection rings, rally flags, the
   building ghost, the box drag.
-- The controls overlay keeps its columns' widths, so the one line that
-  was cut in the old font is still cut in the skin's (less of it).
 - With the new art off, all of it: the old UI to the pixel.
 
 ## How it reaches the screen
@@ -232,4 +294,7 @@ colour pages (most of it the type at the larger scales).
 Pictures: the golden images `look-hud`, `look-title-screen` and
 `look-setup-screen` under `tools/mapview/tests/golden-images`; and
 `mapview --look 1 --hud 1 --select 6 --notices 1`, `--screen
-title|setup|settings|load|campaigns|briefing|pause|results|editor`.
+title|setup|settings|load|campaigns|briefing|pause|results|editor`
+(with `--look 1` the setup, load and settings are over the diorama), and
+`--scenario burning --select-kind town_center` for a damaged building's
+bar.

@@ -30,6 +30,7 @@ import bmesh
 from mathutils import Vector
 
 import lib
+import stages_fix  # noqa: F401  (construction stages: see its docstring)
 from lib import BLUE, PAL, RED, blob, box, cyl, empty, mat, mesh, pyramid, sphere
 
 # ---------------------------------------------------------------- colours
@@ -179,14 +180,28 @@ def cloth(w, h, m, loc=(0, 0, 0), rot_z=0.0, parent=None, wave=0.05, taper=0.0, 
     return mesh(vs, fs, m, loc, (0, 0, rot_z), parent, smooth=True, name="cloth")
 
 
+def chimney(loc, parent=None, s=1.0):
+    """A small plastered chimney stack with a terracotta pot, its foot at
+    `loc` sunk into a roof: where a hearth's smoke comes out."""
+    x, y, z = loc
+    box((0.13 * s, 0.13 * s, 0.24 * s), (x, y, z), noisy("plaster", 0.06), parent=parent, bevel=0.01)
+    box((0.16 * s, 0.16 * s, 0.03 * s), (x, y, z + 0.12 * s), "terracotta", parent=parent)
+    cyl(0.045 * s, 0.07 * s, (x, y, z + 0.165 * s), "terracotta", parent=parent, segs=10, r_top=0.035 * s)
+
+
 def flag(loc, h=2.0, player=BLUE, parent=None, w=0.55, fh=0.36, rot_z=pi / 4, pole_r=0.022,
-         pennant=False, seed=0):
-    """A pole standing at `loc` with a flying flag in the player colour."""
+         pennant=False, seed=0, flags=True):
+    """A pole standing at `loc` with a flying flag in the player colour.
+    `flags=False`: the pole alone and an `attach_flag` point at its top,
+    where the game flies the animated flag (fx.flag) in the owner's colour
+    (docs/look/buildings.md, "Flags")."""
     x, y, z = loc
     cyl(pole_r, h, (x, y, z + h / 2), "wood_dark", parent=parent, segs=8)
     sphere(pole_r * 2.2, (x, y, z + h + pole_r), gold(), parent=parent, segs=8)
     top = (x, y, z + h - 0.03)
-    if pennant:
+    if not flags:
+        lib.attach("flag", top, parent)
+    elif pennant:
         cloth(w, fh, mat(player, rough=0.7), top, rot_z, parent, taper=0.92, seed=seed, wave=0.04)
     else:             # three bands: player colour, a gold stripe, player colour
         zz = z + h - 0.03
@@ -716,7 +731,7 @@ def pier(x, y, h, parent=None, m=None, cap="terracotta", t=0.15, ball=None):
     """A gate or corner post for yard walls."""
     box((t, t, h), (x, y, h / 2), m or noisy("whitewash"), parent=parent, bevel=0.01)
     box((t + 0.04, t + 0.04, 0.05), (x, y, h + 0.02), cap, parent=parent, bevel=0.012)
-    box((t + 0.07, t + 0.07, 0.1), (x, y, 0.05), courses("limestone", 12.0), parent=parent)
+    box((t + 0.02, t + 0.02, 0.1), (x, y, 0.05), courses("limestone", 12.0), parent=parent)
     if ball:
         sphere(0.05, (x, y, h + 0.08), ball, parent=parent, segs=8)
 
@@ -874,7 +889,7 @@ def temple(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
 # ------------------------------------------------------------ town centre
 
 
-def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """3 x 3. A two-storey hall with a portico, a lower wing, and a paved
     market court (well, cart, awning) open to -Y / +X."""
     r = empty("town_center", loc, rot_z, parent)
@@ -950,8 +965,9 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     sack((0.2, -0.3, 0.045), r, 0.11, 8, colour="linen")
     pot((-0.36, -0.14, 0.045), r, 0.2, "leaf", flowers="flower_red", seed=3)
     # the flag: a tall pole on the ridge
-    flag((0.3, mc[1], zt + 0.5), 1.25, player, r, w=1.0, fh=0.62, pole_r=0.03, seed=2)
-    lib.attach("smoke", (-0.7, 0.95, 2.62), r)      # the hall's hearth, at the ridge
+    flag((0.3, mc[1], zt + 0.5), 1.25, player, r, w=1.0, fh=0.62, pole_r=0.03, seed=2, flags=flags)
+    chimney((-0.7, 0.95, 2.56), r, 1.2)
+    lib.attach("smoke", (-0.7, 0.95, 2.81), r)      # the hall's hearth's chimney
     return r
 
 
@@ -983,9 +999,9 @@ def house(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, variant=0):
         low_wall((0.28, -0.93), (0.93, -0.93), 0.36, parent=r)
         low_wall((0.93, -0.93), (0.93, -0.05), 0.36, parent=r)
         for x in (-0.18, 0.28):
-            pier(x, -0.93, 0.5, r, ball="terracotta")
-        pier(0.93, -0.93, 0.44, r)
-        pier(-0.93, -0.93, 0.44, r)
+            pier(x, -0.91, 0.5, r, ball="terracotta")
+        pier(0.9, -0.9, 0.44, r)
+        pier(-0.9, -0.9, 0.44, r)
         pithos((0.62, -0.52, z), r, 0.5)
         olive_tree((-0.66, -0.56, z), r, 0.85, seed=2)
         pot((-0.36, y0 - 0.12, z), r, 0.17, "leaf", flowers="flower_red", seed=1)
@@ -1030,8 +1046,8 @@ def house(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, variant=0):
         rod((0.84, -0.8, z), (0.84, -0.8, z + 0.95), 0.02, "wood_dark", r)
         laundry((0.84, -0.8, z + 0.92), (ax1 - 0.05, ay0, z + ah + 0.04), r, seed=1)
         low_wall((0.93, -0.93), (0.1, -0.93), 0.32, parent=r)
-        pier(0.1, -0.93, 0.42, r, ball="terracotta")
-        pier(0.93, -0.93, 0.42, r)
+        pier(0.1, -0.91, 0.42, r, ball="terracotta")
+        pier(0.9, -0.9, 0.42, r)
         pithos((0.5, -0.1, z), r, 0.46)
         amphora((0.68, 0.14, z), 0.6, parent=r, s=0.42)
         bench((-0.2, -0.62, z), 0.1, r, 0.46)
@@ -1072,8 +1088,8 @@ def house(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, variant=0):
         low_wall((0.72, -0.93), (0.93, -0.93), 0.34, parent=r)
         low_wall((0.93, -0.93), (0.93, 0.3), 0.34, parent=r)
         for x in (0.3, 0.72):
-            pier(x, -0.93, 0.5, r, ball="terracotta", t=0.12)
-        pier(0.93, -0.93, 0.42, r)
+            pier(x, -0.91, 0.5, r, ball="terracotta", t=0.12)
+        pier(0.9, -0.9, 0.42, r)
         box((0.36, 0.035, 0.4), (0.51, -0.93, 0.23), mat("egyptian_blue", rough=0.6), parent=r)
         for zz in (0.12, 0.34):
             box((0.4, 0.045, 0.035), (0.51, -0.93, zz), mat(tint("egyptian_blue", 0.6)), parent=r)
@@ -1088,15 +1104,16 @@ def house(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, variant=0):
         chicken((0.02, -0.55, z), -1.0, r)
         basket((0.72, -0.62, z), r, 0.12, 4, 6)
         bench((0.0, y0 - 0.34, z), 0, r, 0.4)
-    if variant == 0:      # the hearth's smoke, out through the tiles at the ridge
-        lib.attach("smoke", (-0.3, 0.465, 1.56), r)
+    if variant == 0:      # the hearth's chimney on the ridge, a pot on top
+        chimney((-0.3, 0.465, 1.5), r, 1.4)
+        lib.attach("smoke", (-0.3, 0.465, 1.79), r)
     return r
 
 
 # --------------------------------------------------------------- barracks
 
 
-def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """2 x 2. A walled drill yard, gate on -Y, colonnaded stoa along the back."""
     r = empty("barracks", loc, rot_z, parent)
     _yard(r)
@@ -1132,8 +1149,8 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
                  ((0.93, -0.93), (0.93, fy)), ((-0.93, -0.93), (-0.93, fy))):
         low_wall(a, b, wh, 0.1, r, m=stone, cap="red_ochre")
     for sx in (-1, 1):
-        pier(sx * 0.93, -0.93, 0.58, r, stone, "red_ochre")
-        box((0.16, 0.16, 0.95), (sx * 0.3, -0.93, 0.475), stone, parent=r, bevel=0.012)
+        pier(sx * 0.9, -0.9, 0.58, r, stone, "red_ochre")
+        box((0.16, 0.16, 0.95), (sx * 0.3, -0.91, 0.475), stone, parent=r, bevel=0.012)
         box((0.2, 0.2, 0.05), (sx * 0.3, -0.93, 0.97), "red_ochre", parent=r)
         fire((sx * 0.3, -0.93, 0.99), r, 0.7)
     box((0.86, 0.1, 0.09), (0, -0.93, 0.9), "wood_dark", parent=r)
@@ -1171,13 +1188,15 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     sphere(0.06, (-0.5, -0.72, z + 0.26), bronze(), parent=r, segs=8)
     box((0.015, 0.1, 0.07), (-0.5, -0.72, z + 0.33), mat(player), parent=r)
     banner((0.86, -0.02, z), 1.9, player, r, 0.34, 0.66, seed=3)
+    # the unit's flag on the stoa's roof
+    flag((-0.7, 0.84, z + 1.42), 0.8, player, r, w=0.5, fh=0.3, seed=4, flags=flags)
     return r
 
 
 # ----------------------------------------------------------- small things
 
 
-def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """1 x 1. Stone base, timber lookout with a tiled cap, brazier, pennant."""
     r = empty("watch_tower", loc, rot_z, parent)
     box((0.96, 0.96, 0.08), (0, 0, 0.04), courses("limestone", 10.0), parent=r, bevel=0.012)
@@ -1215,13 +1234,13 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     brazier((0.15, 0.15, zf), r, 1.15)
     box((1.04, 1.04, 0.06), (0, 0, zf + 0.82), "wood_dark", parent=r)
     hip_roof(1.2, 0.5, (0, 0, zf + 0.85), r, finial=False)
-    flag((0, 0, zf + 1.3), 0.6, player, r, w=0.5, fh=0.24, pennant=True)
+    flag((0, 0, zf + 1.3), 0.6, player, r, w=0.5, fh=0.24, pennant=True, flags=flags)
     # ladder up the right side
     for t in (-1, 1):
-        rod((0.62, 0.2 + t * 0.09, 0.02), (0.5, 0.2 + t * 0.09, zp), 0.014, "wood", r)
+        rod((0.54, 0.2 + t * 0.09, 0.02), (0.48, 0.2 + t * 0.09, zp), 0.014, "wood", r)
     for i in range(8):
         f = (i + 0.7) / 8.5
-        rod((0.62 - 0.12 * f, 0.11, 0.02 + f * (zp - 0.02)), (0.62 - 0.12 * f, 0.29, 0.02 + f * (zp - 0.02)), 0.011, "wood", r)
+        rod((0.54 - 0.06 * f, 0.11, 0.02 + f * (zp - 0.02)), (0.54 - 0.06 * f, 0.29, 0.02 + f * (zp - 0.02)), 0.011, "wood", r)
     amphora((-0.2, -0.47, 0.06), 0.4, parent=r, s=0.3)
     return r
 
@@ -1946,7 +1965,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     # the engine: big, in front, in the sun, side-on to the camera
     e = catapult((0.12, -0.3, z), pi / 4 + pi, r, player, done=False)
     e.scale = (1.45, 1.45, 1.45)
-    timber_stack((0.72, 0.42, z), pi / 2, r, (3, 2, 1), 0.7, 0.05)
+    timber_stack((0.6, 0.42, z), pi / 2, r, (3, 2, 1), 0.7, 0.05)
     for i in range(6):
         a = i * 1.05
         d = 0.0 if i == 0 else 0.11
@@ -2076,7 +2095,7 @@ def academy(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
 # ------------------------------------------------------ government centre
 
 
-def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """2 x 2. A council house on a podium: a two-storey hall, a pedimented
     Ionic porch up a broad stair, banners and bronze statues either side."""
     r = empty("government_centre", loc, rot_z, parent)
@@ -2148,7 +2167,7 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         banner((sx * 0.84, py0 - 0.36, z), 1.85, player, r, 0.3, 0.66, seed=sx + 5)
         statue((sx * 0.68, py0 - 0.3, z + ph + 0.06), 0.0, r, m=bronze(), s=0.62, scroll=False, beard=True, plinth="marble")
         brazier((sx * 0.8, -0.2, zp), r, 0.7)
-    flag((0.0, hc[1] + 0.05, zt + 0.47), 0.8, player, r, w=0.62, fh=0.36, pole_r=0.025, seed=6)
+    flag((0.0, hc[1] + 0.05, zt + 0.47), 0.8, player, r, w=0.62, fh=0.36, pole_r=0.025, seed=6, flags=flags)
     return r
 
 
@@ -2324,7 +2343,7 @@ def _deck(r, x0, x1, y0, y1, z, along="x", seed=0, piles=True):
                 cyl(0.053, 0.08, (px, py, 0.04), mat((0.16, 0.2, 0.14), rough=0.6), parent=r, segs=8)
 
 
-def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """3 x 3, all of it over water (the ground draws the water; there is
     none here, only open air under the deck): a back landing stage, two
     piers round a slip with a boat shed over it and a skiff in it, nets,
@@ -2352,7 +2371,7 @@ def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     cyl(0.1, 0.03, (0, -0.02, 0.17), mat(player, rough=0.6), rot=(pi / 2, 0, 0), parent=gf, segs=12)
     cyl(0.05, 0.035, (0, -0.03, 0.17), gold(), rot=(pi / 2, 0, 0), parent=gf, segs=10)
     box((1.4, 0.06, 0.12), (0, 0.01, -0.03), "egyptian_blue", parent=gf)
-    flag(((sx0 + sx1) / 2, (sy0 + sy1) / 2 + 0.2, zd + 1.85), 0.6, player, r, w=0.5, fh=0.28, seed=5)
+    flag(((sx0 + sx1) / 2, (sy0 + sy1) / 2 + 0.2, zd + 1.85), 0.6, player, r, w=0.5, fh=0.28, seed=5, flags=flags)
     skiff((-0.02, -0.15, 0.0), pi / 2 + 0.04, r, player, 1.3)
     # the landing stage: crates, jars, sacks, a crane
     z = zd
@@ -2460,7 +2479,7 @@ def _athena(loc, rz=0.0, parent=None, player=BLUE, s=1.0):
     return e
 
 
-def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """5 x 5. The Greek wonder: a great marble temple on a stepped platform,
     its roof gilt-edged, and before it a colossal gold-and-ivory Athena on a
     high pedestal with spear, crested helm and a shield in player colour."""
@@ -2556,7 +2575,7 @@ def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         for k in range(3):
             amphora((sx * (0.75 + k * 0.14), -0.62 - (k % 2) * 0.08, z0), k * 0.8, parent=r, s=0.4,
                     colour=((0.88, 0.6, 0.32), "black", "terracotta")[k])
-    flag((0, ec + 0.5, z3 + rh + 0.3), 1.2, player, r, w=1.0, fh=0.58, pole_r=0.035, seed=7)
+    flag((0, ec + 0.5, z3 + rh + 0.3), 1.2, player, r, w=1.0, fh=0.58, pole_r=0.035, seed=7, flags=flags)
     return r
 
 
@@ -2907,24 +2926,139 @@ def render_showcase_all(out, samples=32, res=(1800, 1125)):
 # ------------------------------------------------- sets (tools/look/export_all.py)
 # The colour sets this module draws (docs/look/buildings.md, "SETS"). Art
 # agents: add a line per kind; export_all.py exports each with its stages.
+
+# ------------------------------------------------------------ fire points
+
+def place_fires(root, n, player=None, step=0.045):
+    """`n` attach_fire points on the built model under `root` where a fire
+    sits well when it burns (docs/look/buildings.md, "Attachment points"):
+    on its roofs and upper walls as the camera sees them, not at the foot
+    of a wall, not on the very top (a flame there pokes up off the roof),
+    not on a pole, a cloth, a plant or the player's colour. The first near
+    the upper middle, each next the farthest (on screen) from those chosen,
+    leaning toward the higher. Placed by the model, so the exporter's own
+    search (which takes any surface above 0.4 of a unit) is not used."""
+    import numpy as np
+    el = math.radians(30)
+    right = Vector((1.0, 1.0, 0.0)) / math.sqrt(2)
+    up = Vector((-math.sin(el) / math.sqrt(2), math.sin(el) / math.sqrt(2), math.cos(el)))
+    toward = Vector((math.cos(el) / math.sqrt(2), -math.cos(el) / math.sqrt(2), math.sin(el)))
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    sc = bpy.context.scene
+    obs = [ob for ob in root.children_recursive if ob.type == "MESH"]
+    if not obs:
+        return
+    lo = Vector((1e9, 1e9, 1e9))
+    hi = -lo
+    for ob in obs:
+        for c in ob.bound_box:
+            w = ob.matrix_world @ Vector(c)
+            lo = Vector(map(min, lo, w))
+            hi = Vector(map(max, hi, w))
+    pl = lib._lin(player) if player is not None else None
+    ok_cache = {}
+
+    def burns(ob):
+        if ob.name in ok_cache:
+            return ok_cache[ob.name]
+        res = True
+        if ob.name.startswith(("cloth", "rod", "flag")):
+            res = False
+        else:
+            M = ob.matrix_world
+            c = np.array([tuple(M @ Vector(v)) for v in ob.bound_box])
+            d = sorted(c.max(axis=0) - c.min(axis=0))
+            if d[1] < 0.15 or d[0] < 0.05:
+                res = False
+            for m in ob.data.materials:
+                b = m and m.node_tree and next((x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED"), None)
+                if b and not b.inputs["Base Color"].is_linked:
+                    r_, g_, b_ = b.inputs["Base Color"].default_value[:3]
+                    if g_ > r_ * 1.05 and g_ > b_ * 1.05 and not ob.name.startswith("roof"):
+                        res = False          # leaves (a green-glazed roof burns)
+                    if pl is not None and max(abs(r_ - pl[0]), abs(g_ - pl[1]), abs(b_ - pl[2])) < 1e-3:
+                        res = False
+        ok_cache[ob.name] = res
+        return res
+
+    corners = [Vector((x, y, z)) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)]
+    us = [c.dot(right) for c in corners]
+    vs = [c.dot(up) for c in corners]
+    hits = {}
+    for j in range(int((max(vs) - min(vs)) / step) + 1):
+        for i in range(int((max(us) - min(us)) / step) + 1):
+            o = right * (min(us) + i * step) + up * (min(vs) + j * step) + toward * 60
+            hit, loc, nrm, _, ob, _ = sc.ray_cast(dg, o, -toward, distance=500)
+            if not hit or nrm.dot(toward) < 0.3 or not burns(ob.original if hasattr(ob, "original") else ob):
+                continue
+            hits[i, j] = loc.copy()
+    if not hits:
+        return
+    zs = np.array([p.z for p in hits.values()])
+    top = float(np.percentile(zs, 97))
+    k = 3
+    keep = [(i, j) for (i, j), p in hits.items()
+            if max(0.4, 0.42 * top) <= p.z <= 0.88 * top
+            and all((i + di, j + dj) in hits for di, dj in ((k, 0), (-k, 0), (0, k), (0, -k)))]
+    if not keep:
+        keep = [ij for ij, p in hits.items() if p.z >= 0.3 * top] or list(hits)
+    pts = np.array(keep, float)
+    zr = np.array([hits[ij].z for ij in keep]) / max(top, 1e-3)
+    umid = (pts[:, 0].min() + pts[:, 0].max()) / 2
+    first = int(np.argmin(np.abs(pts[:, 0] - umid) / max(1.0, np.ptp(pts[:, 0])) + np.abs(zr - 0.7)))
+    chosen = [first]
+    while len(chosen) < min(n, len(pts)):
+        d = np.min([np.hypot(*(pts - pts[c]).T) for c in chosen], axis=0)
+        chosen.append(int(np.argmax(d * (0.55 + 0.45 * zr))))
+    inv = root.matrix_world.inverted()
+    for c in chosen:
+        lib.attach("fire", inv @ hits[keep[c]], root)
+
+
+def burns(n):
+    """Decorator: a building builder that places `n` fire points (place_fires)
+    on what it built."""
+    import functools
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **kw):
+            root = fn(*a, **kw)
+            place_fires(root, n, kw.get("player"))
+            return root
+        return inner
+    return wrap
+
+
+def with_fires(namespace, counts):
+    """Wrap the builders named in `counts` {name: n} of a module's globals."""
+    for name, n in counts.items():
+        namespace[name] = burns(n)(namespace[name])
+
+
+# Every building with stages places its own fire points (greek.place_fires):
+# on roofs and upper walls, never at a wall's foot.
+with_fires(globals(), {'house': 3, 'town_center': 4, 'temple': 3, 'barracks': 3, 'watch_tower': 2, 'academy': 3, 'archery_range': 3, 'government_centre': 3, 'market': 3, 'siege_workshop': 3, 'stable': 3, 'storehouse': 3, 'dock': 3, 'wonder': 5})
+
 SETS = {
     "house": dict(func="greek.house", cls="MediumBuilding", tiles=2, kwargs={"variant": 0}),
-    "town_center": dict(func="greek.town_center", cls="LargeBuilding", tiles=3, kwargs={}),
+    "town_center": dict(func="greek.town_center", cls="LargeBuilding", tiles=3, kwargs={"flags": False}),
     "temple": dict(func="greek.temple", cls="MediumBuilding", tiles=2, kwargs={}, fit=2, model_tiles=3),
-    "barracks": dict(func="greek.barracks", cls="MediumBuilding", tiles=2, kwargs={}),
-    "watch_tower": dict(func="greek.watch_tower", cls="SmallBuilding", tiles=1, kwargs={}),
+    "barracks": dict(func="greek.barracks", cls="MediumBuilding", tiles=2, kwargs={"flags": False}),
+    "watch_tower": dict(func="greek.watch_tower", cls="SmallBuilding", tiles=1, kwargs={"flags": False}),
     # phase 3: the rest of the Greek buildings, each modelled on its own footprint
     "academy": dict(func="greek.academy", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "archery_range": dict(func="greek.archery_range", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
-    "government_centre": dict(func="greek.government_centre", cls="MediumBuilding", tiles=2, kwargs={},
+    "government_centre": dict(func="greek.government_centre", cls="MediumBuilding", tiles=2, kwargs={"flags": False},
                               fit=None),
     "market": dict(func="greek.market", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "siege_workshop": dict(func="greek.siege_workshop", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "stable": dict(func="greek.stable", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "storehouse": dict(func="greek.storehouse", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "farm": dict(func="greek.farm", cls="MediumBuilding", tiles=2, kwargs={}, fit=None, stages="flat"),
-    "dock": dict(func="greek.dock", cls="LargeBuilding", tiles=3, kwargs={}, fit=None, stages="flat", fires=3),
-    "wonder": dict(func="greek.wonder", cls="Wonder", tiles=5, kwargs={}, fit=None),
+    "dock": dict(func="greek.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False}, fit=None, stages="flat", fires=3),
+    "wonder": dict(func="greek.wonder", cls="Wonder", tiles=5, kwargs={"flags": False}, fit=None),
     "stone_wall": dict(func="greek.stone_wall", cls="SmallBuilding", tiles=1, kwargs={}, fit=None,
                        anims={"arm": [{"arm": k} for k in range(8)]}),
     "palisade_wall": dict(func="greek.palisade_wall", cls="SmallBuilding", tiles=1, kwargs={}, fit=None,

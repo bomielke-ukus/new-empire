@@ -55,6 +55,8 @@ V = Vector
 FOAM = (0.93, 0.97, 1.0)          # the ground's foam (docs/look/ground.md), a little blue
 FOAM_Z, SHADOW_Z = 0.008, 0.003   # the sheets just over the waterline
 WALK_S = 0.8                      # the walk loop, seconds (8 x 100 ms)
+STRIPE_K = 1.7                    # the player band's height, times each ship's `stripe`
+BRACE_MAX = 55.0                  # degrees a square sail's yard is braced toward the camera
 
 
 # ------------------------------------------------------------ soft sheets
@@ -379,14 +381,16 @@ class Ship(units.Figure):
     # ---- hull
     def hull_mats(self, player):
         return dict(low=mat((0.20, 0.12, 0.08), rough=0.8), wet=mat((0.16, 0.10, 0.07), rough=0.5),
-                    hull=mat((0.40, 0.23, 0.12), rough=0.7), stripe=pm(player),
+                    hull=mat((0.40, 0.23, 0.12), rough=0.7), stripe=pm(player, rough=0.5),
                     rail=mat((0.94, 0.90, 0.80), rough=0.8), inner=mat((0.30, 0.18, 0.10), rough=0.8),
                     deck=mat((0.74, 0.56, 0.36), rough=0.9), broken=mat((0.12, 0.08, 0.05), rough=0.9))
 
     def section(self, u):
         w, sh = self.beam(u), self.sheer(u)
         keel = -self.keel * (1 - abs(u) ** 4)
-        sl = max(0.03, sh - 0.03 - self.stripe)
+        # the player band under the rail, broad: a red hull with a narrow
+        # band read as brown-red at zoom 1
+        sl = max(0.035, sh - 0.03 - self.stripe * STRIPE_K)
         half = [(0.0, keel), (0.62 * w, keel * 0.6), (0.96 * w, -0.03), (w, 0.012),
                 (1.01 * w, sl), (1.02 * w, sh - 0.028), (1.035 * w, sh), (0.90 * w, sh - 0.004),
                 (0.88 * w, sh - 0.045)]
@@ -554,6 +558,7 @@ class Ship(units.Figure):
         forward by `belly` (scaled by the state's fill), turned by `brace`
         degrees; `mats(i, j)` its material per patch (columns i, rows j)."""
         fill = self.st["fill"]
+        brace = self.braced(brace)
         Mx = M @ T(x, 0, 0) @ R("Z", brace)
         with b.at(Mx, True):
             b.seg((0.02, -half_w - 0.04, z_top), (0.02, half_w + 0.04, z_top), 0.017, 0.017, "wood",
@@ -578,6 +583,23 @@ class Ship(units.Figure):
             for s in (1, -1):    # sheets to the rail
                 b.seg(vs[-1 if s > 0 else -(nu + 1)], (-0.25, s * 0.18, 0.15), 0.005, 0.005, rope, n=4)
 
+    def facing_key(self, name):
+        return self.facing          # the sails are braced per facing
+
+    def braced(self, brace):
+        """A square sail's brace in the facing being rendered: turned
+        toward the camera (a sail square across a ship seen from the side,
+        W or E, is edge-on), at most BRACE_MAX either way; the figure's own
+        brace in a preview without a facing."""
+        if self.facing is None:
+            return brace
+        v = units.view_dir(self.facing)
+        a = math.degrees(math.atan2(v.y, v.x))
+        a = (a + 90.0) % 180.0 - 90.0           # a sail looks the same from behind
+        if abs(a) < 10:
+            return brace * 0.6
+        return max(-BRACE_MAX, min(BRACE_MAX, a * 0.85))
+
     def mast(self, b, M, x, top, player, pennant=True, r=0.024):
         _, sh = self.at_x(x)
         with b.at(M, True):
@@ -585,8 +607,9 @@ class Ship(units.Figure):
             b.ball((x, 0, top + 0.01), r * 1.1, gold(), n=6)
             if pennant:
                 fl = math.sin(2 * math.pi * self.t) * 0.03
-                b.plate([(0, 0), (-0.06, 0.012 + fl * 0.3), (-0.18, 0.03 + fl), (-0.06, 0.05 + fl * 0.3),
-                         (0, 0.06)], 0.008, pm(player), frame=T(x, 0, top - 0.07) @ R("X", 90))
+                # long enough to read from the side (W, E) at zoom 1
+                b.plate([(0, 0), (-0.09, 0.012 + fl * 0.3), (-0.27, 0.04 + fl), (-0.09, 0.07 + fl * 0.3),
+                         (0, 0.085)], 0.008, pm(player), frame=T(x, 0, top - 0.095) @ R("X", 90))
 
     def draw_rig(self, b, player):
         pass
@@ -627,8 +650,12 @@ class Ship(units.Figure):
             nr = loop_normals(loop)
             # the dark water round the hull, soft
             rows = []
-            for d, a in ((-0.03, 0.55), (0.02, 0.48), (0.06, 0.28), (0.11, 0.10), (0.17, 0.0)):
-                rows.append([(p, a * (1 - sink * 0.7)) for p in offset_loop(loop, nr, d * (1 + self.W * 2))])
+            # (soft and uneven: a hard dark ring round a ring of foam read
+            # as a target at zoom 1)
+            for d, a in ((-0.03, 0.42), (0.02, 0.30), (0.06, 0.14), (0.10, 0.04), (0.15, 0.0)):
+                rows.append([(p, a * (1 - sink * 0.7) * (0.65 + 0.7 * _waves(p[0], p[1], seed + 5,
+                                                                              2 * self.HL)))
+                             for p in offset_loop(loop, nr, d * (1 + self.W * 2))])
             shade.grid(rows, closed=True)
             # the lapping line at the hull
             per = 2.0 * self.HL
@@ -637,15 +664,16 @@ class Ship(units.Figure):
                  lambda i: lap * (0.35 + 0.9 * _waves(loop[i][0] + (loop[i][1] > 0) * 0.37,
                                                       0.0, seed, per)))
         if name == "idle" or name == "attack":
+            # one slow ripple spreading from the hull, broken into patches
+            # (two whole rings round the dark water read as a target)
             loop = self.waterline(grow=0.0)
             nr = loop_normals(loop)
-            for ph in (0.0, 0.5):
-                f = (t + ph) % 1.0
-                d = 0.04 + 0.17 * f
-                a = 0.36 * (1 - f) ** 1.4 * min(1.0, f * 5 + 0.2)
-                ring(foam, loop, nr, d, d + 0.05 + 0.04 * f,
-                     lambda i, a=a: a * (0.4 + 0.8 * _waves(loop[i][0], loop[i][1], seed + 3,
-                                                             2 * self.HL)))
+            f = t % 1.0
+            d = 0.04 + 0.15 * f
+            a = 0.30 * (1 - f) ** 1.4 * min(1.0, f * 5 + 0.2)
+            ring(foam, loop, nr, d, d + 0.04 + 0.03 * f,
+                 lambda i, a=a: a * max(0.0, 1.6 * _waves(loop[i][0], loop[i][1], seed + 3,
+                                                          2 * self.HL) - 0.45))
         if name == "walk":
             self.wake(foam, t)
         if name == "attack":
@@ -1271,7 +1299,7 @@ class CatapultShip(Ship):
     def engine_angle(self):
         """The throwing arm's angle from upright, degrees (+ forward)."""
         if self.anim != "attack":
-            return -72.0
+            return -50.0            # cocked, its arm and cup standing clear of the deck
         return [-72, -76, -80, 22, 12, -35][round(self.t * 5)]
 
     def draw_deck(self, b, player):
@@ -1290,8 +1318,10 @@ class CatapultShip(Ship):
             b.cube((x1 - 0.01, 0, dz - 0.03), (0.02, 2 * w * 0.94, 0.10), pl)
             for s in (1, -1):
                 b.cube((xm, s * w * 0.93, dz + 0.03), (x1 - x0, 0.02, 0.06), pl)
-            # the engine: a frame, the torsion bundle, the arm and its cup
-            fx = xm - 0.02
+        fx = xm - 0.02
+        # the engine, larger than life so it reads at rest at zoom 1: a
+        # frame, the torsion bundle, the arm and its cup
+        with b.at(self.M(xm) @ T(fx, 0, dz) @ S(1.3, 1.3, 1.3) @ T(-fx, 0, -dz), True):
             for s in (1, -1):
                 b.cube((fx, s * 0.09, dz + 0.035), (0.34, 0.035, 0.05), wood)
                 b.seg((fx + 0.12, s * 0.09, dz + 0.04), (fx + 0.05, s * 0.09, dz + 0.36), 0.022, 0.022, wood,
@@ -1555,8 +1585,7 @@ def preview(name, out, only=None, facings=None, samples=12):
         for f in (facings or unitexport.FACING_ORDER):
             row = []
             for i in range(n):
-                stage.place(fig, a, i)
-                stage.turn(export.FACINGS[f])
+                stage.pose(fig, a, i, f)
                 stage.border(frame, anchor)
                 beauty, mask = stage.render("p")
                 row.append(export.finish(beauty, mask))

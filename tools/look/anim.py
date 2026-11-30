@@ -30,6 +30,10 @@ forward, Y to its left, Z up, origin on the ground between its feet.
                                (its Z) turns to the way a swing about the axis N
                                (torso frame; default its left, an overhead swing
                                forward) moves it, instead of the wrist's up
+             tflat             0..1: how far the tool is rolled about its own axis so
+                               its flat (a blade's or an axe head's face) turns to the
+                               camera (the facing's view, vx vy vz, which the figure
+                               sets per facing): a blade seen edge-on is a stick
     shield   Sx Sy Sz          its centre, in the torso's frame (the left hand holds it)
              Snx Sny Snz       the way its face looks
 """
@@ -42,7 +46,7 @@ NEUTRAL = dict(
     Lf=4.0, La=8.0, Lt=0.0, Le=12.0, Lw=0.0, Rf=4.0, Ra=8.0, Rt=0.0, Re=12.0, Rw=0.0,
     ikL=0.0, ikR=0.0, Lx=0.0, Ly=0.0, Lz=0.0, Rx=0.0, Ry=0.0, Rz=0.0, grip=0.0,
     FLx=0.0, FLy=0.0, FLz=0.0, FLp=0.0, FRx=0.0, FRy=0.0, FRz=0.0, FRp=0.0,
-    aimw=0.0, Tx=1.0, Ty=0.0, Tz=0.0, aimup=0.0, Nx=0.0, Ny=1.0, Nz=0.0,
+    aimw=0.0, Tx=1.0, Ty=0.0, Tz=0.0, aimup=0.0, Nx=0.0, Ny=1.0, Nz=0.0, tflat=0.0,
     Sx=0.17, Sy=0.13, Sz=0.12, Snx=1.0, Sny=0.0, Snz=0.0,
 )
 

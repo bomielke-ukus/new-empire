@@ -161,32 +161,41 @@ def _no_ground(f):
 
 # ------------------------------------------------------------------ smoke
 
-def _smoke(frame, parent, inner, outer, opacity, puffs=11, rise=2.0, r0=0.12, r1=0.62, drift=0.4,
-           seed=1, at=(0, 0, 0)):
-    """Puffs born at the origin every 1/puffs of the loop, rising `rise`,
-    swelling from r0 to r1, drifting with the wind toward screen-right,
-    thinning out. Puff k is the same puff (wobble, noise) every loop."""
-    t0 = frame / SMOKE_FRAMES
+def _smoke(frame, parent, inner, outer, opacity, puffs=22, rise=2.2, r0=0.09, r1=0.58, drift=0.42,
+           seed=1, at=(0, 0, 0), frames=SMOKE_FRAMES, soft=0.9, swell=0.75):
+    """One soft plume: overlapping puffs born at the origin every 1/puffs of
+    the loop, rising `rise` (slowing as they go), swelling from r0 to r1,
+    leaning over with the wind toward screen-right, thinning out. Each
+    puff overlaps its neighbours by well over half its size and has a very
+    soft rim, so the column reads as one body, not a string of beads. Puff k
+    is the same puff (wobble, noise) every loop."""
+    # Many soft discs overlap along a ray: let Cycles see through all of
+    # them (past its default 8 transparent bounces a ray stops, and the
+    # last disc it reached draws solid)
+    bpy.context.scene.cycles.transparent_max_bounces = 64
+    t0 = frame / frames
     for k in range(puffs):
         rnd = random.Random(seed * 100 + k)
         t = (t0 + k / puffs) % 1.0
-        wob = rnd.uniform(-0.06, 0.06)
-        z = rise * t ** 0.85
-        side = drift * t ** 1.6 + wob * math.sin(t * 6.0 + k) + 0.04 * math.sin(t * 9 + k * 2)
+        wob = rnd.uniform(-0.05, 0.05)
+        z = rise * (1.0 - (1.0 - t) ** 1.6) / 1.0
+        side = drift * t ** 1.5 + wob * t * math.sin(t * 5.0 + k) + 0.03 * math.sin(t * 8 + k * 2) * t
         pos = Vector(at) + Vector((0, 0, z)) + RIGHT * side
-        rad = r0 + (r1 - r0) * t ** 0.8
-        a = opacity * min(1.0, t / 0.1) * (1.0 - t) ** 1.1
+        rad = (r0 + (r1 - r0) * t ** swell) * rnd.uniform(0.9, 1.1)
+        a = opacity * min(1.0, t / 0.07) * (1.0 - t) ** 1.25
         if a < 0.01:
             continue
-        m = _disc_material("smoke", inner, outer, a, True, 0.3, k + seed * 10)
-        disc(pos, rad, m, parent, rnd.uniform(0.85, 1.05), toward=-t * 0.5, name="fx_puff")
+        m = _disc_material("smoke", inner, outer, a, True, 0.45, k + seed * 10, soft=soft)
+        # older puffs sit behind younger ones: the base stays dense
+        disc(pos, rad, m, parent, rnd.uniform(0.88, 1.04), toward=-t * 0.6, name="fx_puff")
 
 
 @_no_ground
 def smoke(frame=0):
-    """Hearth smoke: pale grey-white puffs."""
+    """Hearth smoke: a pale grey plume, its core a little darker and warmer
+    than the rim so it still shows against white marble."""
     r = lib.empty("fx_smoke")
-    _smoke(frame, r, (0.92, 0.91, 0.89), (0.52, 0.53, 0.56), 0.85)
+    _smoke(frame, r, (0.86, 0.84, 0.80), (0.46, 0.45, 0.46), 0.72)
     return r
 
 
@@ -194,7 +203,7 @@ def smoke(frame=0):
 def smoke_dark(frame=0):
     """Forge smoke: sooty, a little denser."""
     r = lib.empty("fx_smoke_dark")
-    _smoke(frame, r, (0.46, 0.44, 0.42), (0.15, 0.14, 0.14), 0.88, seed=2)
+    _smoke(frame, r, (0.44, 0.42, 0.40), (0.14, 0.13, 0.13), 0.70, seed=2)
     return r
 
 
@@ -241,8 +250,9 @@ def fire_small(frame=0):
     r = lib.empty("fx_fire_small")
     _glow(frame, r, (0, 0, 0), 0.5, 1)
     _flames(frame, r, (0, 0, 0), 0.44, 0.65, 6, 1)
-    _smoke((frame * 2) % SMOKE_FRAMES, r, (0.45, 0.43, 0.41), (0.18, 0.17, 0.17), 0.45, puffs=3,
-           rise=0.8, r0=0.1, r1=0.28, drift=0.2, seed=4, at=(0, 0, 0.5))
+    # smoke out of the flames' tips, on the fire's loop, one column with them
+    _smoke(frame, r, (0.42, 0.40, 0.38), (0.16, 0.15, 0.15), 0.5, puffs=8, rise=0.95, r0=0.09,
+           r1=0.3, drift=0.18, seed=4, at=(0, 0, 0.3), frames=FIRE_FRAMES, soft=0.85)
     return r
 
 
@@ -254,36 +264,39 @@ def fire_large(frame=0):
     for i, (dx, s) in enumerate(((-0.24, 0.8), (0.0, 1.0), (0.22, 0.75))):
         _flames(frame, r, RIGHT * dx + TOWARD * (0.02 * i), 0.42 * s, 0.85 * s, 6, 3 + i,
                 toward=0.05 * (1 - abs(dx)))
-    # smoke from the top of the flames, on the fire's loop: every other of
-    # the smoke's 16 frames, so it rises twice as fast as a hearth's
-    _smoke((frame * 2) % SMOKE_FRAMES, r, (0.42, 0.40, 0.38), (0.14, 0.13, 0.13), 0.55, puffs=4,
-           rise=1.2, r0=0.14, r1=0.42, drift=0.3, seed=3, at=(0, 0, 0.6))
+    # smoke rolling out of the flames' tips, on the fire's loop: a dense
+    # dark column that starts inside the blaze, not a ball above it
+    _smoke(frame, r, (0.40, 0.38, 0.36), (0.13, 0.12, 0.12), 0.7, puffs=10, rise=1.5, r0=0.16,
+           r1=0.56, drift=0.3, seed=3, at=(0, 0, 0.36), frames=FIRE_FRAMES, soft=0.85, swell=0.6)
     return r
 
 
 # ------------------------------------------------------------------- flag
 
 @_no_ground
-def flag(frame=0, player=BLUE, w=0.5, fh=0.3, nx=10):
+def flag(frame=0, player=BLUE, w=0.72, fh=0.44, nx=16):
     """A flag's cloth waving from a pole's top at the origin: its hoist
     along the pole from z = 0 down to -fh, flying out toward screen-right
-    and a little away; a wave runs along it, one cycle a loop. Player
-    colour with a gold stripe."""
+    and a little away; a wave runs from the hoist to the fly, one cycle a
+    loop, growing toward the free end, the fly's corner flicking. Player
+    colour with a gold stripe across its middle, as the static flags had;
+    the folds catch the light, so the wave reads at game size."""
     r = lib.empty("fx_flag")
     ph = 2 * math.pi * frame / FLAG_FRAMES
     rot_z = math.pi / 4
 
-    def cloth(z0, z1, m):
+    def at(u, v):
+        x = u * w * (1 - 0.08 * u * u)
+        amp = 0.11 * u ** 0.75
+        y = amp * math.sin(u * 7.5 - ph) + 0.025 * math.sin(u * 15.0 - 2 * ph + v * 2.0) * u
+        z = -v * fh * (1 - 0.06 * u) - 0.10 * w * u * u + 0.035 * math.sin(u * 6.0 - ph + v * 1.5) * u
+        return x, y, z
+
+    def cloth(v0, v1, m, nz=2):
         vs, fs = [], []
-        nz = 2
         for i in range(nx + 1):
-            u = i / nx
             for j in range(nz + 1):
-                v = j / nz
-                x = u * w * (1 - 0.06 * u)
-                y = 0.07 * math.sin(u * 7.0 - ph) * u ** 0.8 + 0.02 * math.sin(u * 13.0 - 2 * ph) * u
-                z = z0 + (z1 - z0) * v - 0.12 * w * u * u + 0.025 * math.sin(u * 5.0 - ph + v) * u
-                vs.append((x, y, z))
+                vs.append(at(i / nx, v0 + (v1 - v0) * j / nz))
         for i in range(nx):
             for j in range(nz):
                 a = i * (nz + 1) + j
@@ -292,11 +305,10 @@ def flag(frame=0, player=BLUE, w=0.5, fh=0.3, nx=10):
         ob.visible_shadow = False
         return ob
 
-    zz = 0.0
-    for frac, m in ((0.4, mat(player, rough=0.7)), (0.2, mat("gold", rough=0.6)),
-                    (0.4, mat(player, rough=0.7))):
-        cloth(zz, zz - fh * frac, m)
-        zz -= fh * frac
+    pm = mat(player, rough=0.65)
+    cloth(0.0, 0.38, pm, 3)
+    cloth(0.38, 0.58, mat("gold", rough=0.55), 2)
+    cloth(0.58, 1.0, pm, 3)
     return r
 
 

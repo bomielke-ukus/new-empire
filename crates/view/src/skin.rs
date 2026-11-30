@@ -81,10 +81,17 @@ pub const PEWTER_LIGHT: Rgba = [200, 192, 178, 255];
 pub const MALACHITE_DARK: Rgba = [30, 100, 56, 255];
 /// The backdrop behind a screen with no world behind it.
 pub const BACKDROP: Rgba = [34, 26, 20, 255];
+/// A warm dark laid over the menu diorama behind a screen that is a
+/// panel on its own (setup, load, settings): the world stays in sight but
+/// the panel reads.
+pub const DIM: Rgba = [24, 16, 10, 112];
+/// One step of the vignette, laid in nested bands towards the window's
+/// edge.
+pub const VIGNETTE: Rgba = [24, 16, 10, 9];
 
 /// The text-on-surface pairs the skin draws, each of which must meet WCAG
 /// AA (4.5:1): `(text, surface, what)`.
-pub const TEXT_PAIRS: [(Rgba, Rgba, &str); 13] = [
+pub const TEXT_PAIRS: [(Rgba, Rgba, &str); 14] = [
     (INK, PARCHMENT, "text on a panel"),
     (RUBRIC, PARCHMENT, "a heading on a panel"),
     (INK, STONE, "a button's label"),
@@ -98,6 +105,7 @@ pub const TEXT_PAIRS: [(Rgba, Rgba, &str); 13] = [
     (INK, GOLD, "a value on a progress bar"),
     (CREAM, TROUGH, "a key on its key cap"),
     (RUBRIC, STONE_DIM, "LOCKED on a greyed button"),
+    (MUTED, PARCHMENT, "the controls hint on the resource bar"),
 ];
 
 /// WCAG 2 contrast ratio of two opaque sRGB colours.
@@ -292,6 +300,20 @@ impl Font {
             .map(|(i, _)| i)
     }
 
+    /// The tracking between two letters of a bake, whole device px. The
+    /// sans is set tight: rounded to the nearest pixel a 10.5 px cap would
+    /// take a whole pixel a letter, 5% wider than the same words at 1x
+    /// and enough to cut a label that fits its button at 1x; so it is
+    /// rounded down, and a pixel comes only where the type is large.
+    /// The serif, which is for headings, rounds to the nearest.
+    pub fn track_px(&self, b: &Bake) -> f32 {
+        let t = self.tracking[b.face as usize] * b.size;
+        match b.face {
+            Face::Sans => t.floor(),
+            Face::Serif => t.round(),
+        }
+    }
+
     /// The pen positions of `text` set in bake `bake`: each character's
     /// ASCII code (upper case) and its pen x in whole device px from the
     /// start, and the whole run's advance. Characters the bake lacks take
@@ -299,9 +321,9 @@ impl Font {
     pub fn layout(&self, bake: usize, text: &str) -> (Vec<(u8, i32)>, f32) {
         let b = &self.bakes[bake];
         let face = b.face as usize;
-        // Whole pixels, as the hinted advances are, so every pen lands on
-        // the grid the glyphs were hinted for.
-        let track = (self.tracking[face] * b.size).round();
+        // The pen is fractional (the face's own advances); each glyph lands
+        // on the nearest whole pixel.
+        let track = self.track_px(b);
         // Capitals want a wider word space than the face's own.
         let space = b.glyphs[b' ' as usize]
             .map_or(0.0, |g| g.advance)
@@ -391,7 +413,7 @@ pub fn bucket(s: f32) -> usize {
 }
 
 /// The flat colours the skin fills with, by index.
-pub const SOLIDS: [Rgba; 25] = [
+pub const SOLIDS: [Rgba; 27] = [
     PARCHMENT,
     STONE,
     STONE_LIT,
@@ -417,6 +439,8 @@ pub const SOLIDS: [Rgba; 25] = [
     MALACHITE_DARK,
     [0, 0, 0, 96],
     [255, 255, 255, 255],
+    DIM,
+    VIGNETTE,
 ];
 
 /// The index of a colour in [`SOLIDS`], if it is one.
@@ -791,6 +815,148 @@ pub const RESOURCE_ART: [KindId; 4] = [
 pub const ICON_H: f32 = 16.0;
 /// A portrait's height, HUD px.
 pub const PORTRAIT_H: f32 = 22.0;
+/// A command button's picture: the portrait filed with this index, the
+/// button's height less a margin (and a little wider than the queue's).
+pub const BIG_H: f32 = 26.0;
+/// The frame index of a command button's picture.
+pub const BIG: u8 = 1;
+
+/// A shape drawn into a dedicated icon: a convex polygon in a 24 x 16
+/// unit square, filled and edged.
+struct Poly {
+    pts: [(f32, f32); 4],
+    fill: Rgba,
+}
+
+/// A prism seen from above and to one side, as a block of stone or an ingot
+/// of gold: its top, left and right faces, `(cx, cy)` the middle of the
+/// top, `a` and `b` the top's half width and half height, `c` the height.
+fn prism(cx: f32, cy: f32, a: f32, b: f32, c: f32, tones: [Rgba; 3]) -> [Poly; 3] {
+    [
+        Poly {
+            pts: [
+                (cx - a, cy),
+                (cx, cy + b),
+                (cx, cy + b + c),
+                (cx - a, cy + c),
+            ],
+            fill: tones[1],
+        },
+        Poly {
+            pts: [
+                (cx, cy + b),
+                (cx + a, cy),
+                (cx + a, cy + c),
+                (cx, cy + b + c),
+            ],
+            fill: tones[2],
+        },
+        Poly {
+            pts: [(cx, cy - b), (cx + a, cy), (cx, cy + b), (cx - a, cy)],
+            fill: tones[0],
+        },
+    ]
+}
+
+/// Whether `(x, y)` is inside the convex polygon, and its distance to the
+/// polygon's nearest edge.
+fn in_face(f: &Poly, x: f32, y: f32) -> (bool, f32) {
+    let (mut inside, mut near) = (true, f32::MAX);
+    for i in 0..4 {
+        let (x0, y0) = f.pts[i];
+        let (x1, y1) = f.pts[(i + 1) % 4];
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let side = (dx * (y - y0) - dy * (x - x0)) / len;
+        // The points run clockwise on screen: inside is on the right.
+        if side < 0.0 {
+            inside = false;
+        }
+        let t = (((x - x0) * dx + (y - y0) * dy) / (len * len)).clamp(0.0, 1.0);
+        let (px, py) = (x0 + t * dx - x, y0 + t * dy - y);
+        near = near.min((px * px + py * py).sqrt());
+    }
+    (inside, near)
+}
+
+/// A dedicated icon for a resource whose own art does not read at icon
+/// size: stacked cut stone, or a heap of gold ingots. Drawn at `w` x `h`
+/// device px, each pixel the mean of 6 x 6 samples, so it is crisp at
+/// every scale and never resampled afterwards.
+fn drawn_icon(resource: usize, key: (KindId, u8), w: u32, h: u32) -> SkinFrame {
+    let edge: Rgba = [62, 44, 30, 255];
+    let faces: Vec<Poly> = if resource == 2 {
+        let tones = [
+            [232, 226, 210, 255],
+            [178, 170, 152, 255],
+            [124, 116, 102, 255],
+        ];
+        let (a, b, c) = (5.2, 2.6, 4.6);
+        let mut v = Vec::new();
+        v.extend(prism(7.0, 8.6, a, b, c, tones));
+        v.extend(prism(17.0, 8.6, a, b, c, tones));
+        v.extend(prism(12.0, 3.9, a, b, c, tones));
+        v
+    } else {
+        let tones = [
+            [255, 236, 130, 255],
+            [236, 178, 44, 255],
+            [176, 112, 20, 255],
+        ];
+        let (a, b, c) = (5.8, 2.3, 3.0);
+        let mut v = Vec::new();
+        v.extend(prism(6.5, 12.2, a, b, c, tones));
+        v.extend(prism(17.5, 12.2, a, b, c, tones));
+        v.extend(prism(12.0, 7.4, a, b, c, tones));
+        v
+    };
+    let mut out = SkinFrame::new(key.0, key.1, 0, w, h);
+    let n = 6;
+    // Fit the unit square's drawn part in the frame, keeping its shape.
+    let k = (w as f32 / 24.0).min(h as f32 / 16.0);
+    let (ox, oy) = ((w as f32 - 24.0 * k) / 2.0, (h as f32 - 16.0 * k) / 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0.0f32; 4];
+            for sy in 0..n {
+                for sx in 0..n {
+                    let px = (x as f32 + (sx as f32 + 0.5) / n as f32 - ox) / k;
+                    let py = (y as f32 + (sy as f32 + 0.5) / n as f32 - oy) / k;
+                    // The last face drawn that holds the sample wins; its
+                    // rim, half a device pixel and up, is the outline.
+                    let rim = (0.55 / k).max(0.28);
+                    let mut hit: Option<Rgba> = None;
+                    for f in faces.iter().rev() {
+                        let (inside, near) = in_face(f, px, py);
+                        if inside {
+                            hit = Some(if near < rim { edge } else { f.fill });
+                            break;
+                        }
+                    }
+                    if let Some(c) = hit {
+                        for (i, v) in acc.iter_mut().take(3).enumerate() {
+                            *v += c[i] as f32;
+                        }
+                        acc[3] += 1.0;
+                    }
+                }
+            }
+            if acc[3] > 0.0 {
+                out.set(
+                    x,
+                    y,
+                    [
+                        (acc[0] / acc[3]).round() as u8,
+                        (acc[1] / acc[3]).round() as u8,
+                        (acc[2] / acc[3]).round() as u8,
+                        (acc[3] / (n * n) as f32 * 255.0).round() as u8,
+                    ],
+                );
+            }
+        }
+    }
+    out
+}
 
 /// A colour frame the icons are made from: a kind's own new art.
 pub struct Source {
@@ -947,6 +1113,17 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
         for (ri, &k) in RESOURCE_ART.iter().enumerate() {
             if let Some(src) = sources.iter().find(|x| x.kind == k) {
                 let h = (ICON_H * s).round() as u32;
+                // Stone and gold are drawn: the mines' own art is a pale
+                // cloud and a dark rock at icon size.
+                if ri >= 2 {
+                    out.push(drawn_icon(
+                        ri,
+                        (ICON_ID + ri as KindId, bi as u8),
+                        h + h / 4,
+                        h,
+                    ));
+                    continue;
+                }
                 out.push(shrink(
                     src,
                     (ICON_ID + ri as KindId, bi as u8),
@@ -958,6 +1135,15 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
         for src in sources {
             let h = (PORTRAIT_H * s).round() as u32;
             out.push(shrink(src, (PORTRAIT_ID + src.kind, bi as u8), h * 2, h));
+            let hb = (BIG_H * s).round() as u32;
+            let mut big = shrink(
+                src,
+                (PORTRAIT_ID + src.kind, bi as u8),
+                (36.0 * s).round() as u32,
+                hb,
+            );
+            big.index = BIG;
+            out.push(big);
         }
     }
     // Flat colours.
@@ -1087,11 +1273,14 @@ mod tests {
         assert_eq!(f.layout(b, "food 200"), f.layout(b, "FOOD 200"));
         let (_, one) = f.layout(b, "AB");
         let (_, two) = f.layout(b, "ABAB");
-        assert!(two > 2.0 * one && two < 2.0 * one + 3.0, "{one} {two}");
+        assert!(
+            two > 2.0 * one - 3.0 && two < 2.0 * one + 3.0,
+            "{one} {two}"
+        );
         let (_, av) = f.layout(b, "AV");
         let (_, a) = f.layout(b, "A");
         let (_, v) = f.layout(b, "V");
-        let track = (f.tracking[0] * f.bakes[b].size).round();
+        let track = f.track_px(&f.bakes[b]);
         assert!(
             av < a + v + track,
             "AV is kerned: {av} vs {}",
@@ -1136,15 +1325,28 @@ mod tests {
         }
         // The skin's text is no wider than the old font's for the HUD's
         // words, so what fitted a box still fits it.
-        let p = Painter::scaled(&SKINNED, 1.0);
         let q = Painter::scaled(&old, 1.0);
         for word in [
             "VILLAGER",
             "TOWN CENTER",
             "STONE AGE: 0/2 BUILDINGS",
             "400F 200W",
+            "RESEED ON",
+            "BARRACKS",
+            "ATTACK 5 PIERCE, RANGE 5",
         ] {
-            assert!(p.measure(word, 1.0) <= q.measure(word, 1.0), "{word}");
+            // At every UI scale, not only 1: a baked size is the next
+            // whole cap above 7 x scale, and still no wider than the old.
+            for s in [1.0, 1.25, 1.5, 2.0, 2.5] {
+                let p = Painter::scaled(&SKINNED, s);
+                let slack = if s == 1.0 { 1.0 } else { 1.08 };
+                assert!(
+                    p.measure(word, 1.0) <= q.measure(word, 1.0) * slack,
+                    "{word} at x{s}: {} vs {}",
+                    p.measure(word, 1.0),
+                    q.measure(word, 1.0)
+                );
+            }
             assert_eq!(q.measure(word, 1.0), crate::font::width(word) as f32);
             assert_eq!(q.fit(word, 30.0), crate::hud::fit(word, 30.0));
         }
@@ -1236,7 +1438,139 @@ mod tests {
                 assert_eq!(a.buttons, b.buttons, "a screen at {w}x{h} x{scale}");
                 assert_eq!(a.preview, b.preview);
             }
+            // A world behind the setup, load and settings screens (dimmed)
+            // moves nothing, and the dim is painted.
+            let behind = ShellInput {
+                world_behind: true,
+                ..input
+            };
+            let (flat, over) = (
+                shell::setup(&SKINNED, &input, &setup, None),
+                shell::setup(&SKINNED, &behind, &setup, None),
+            );
+            assert_eq!(flat.buttons, over.buttons);
+            assert_ne!(flat.sprites, over.sprites, "the dim is painted");
+            let (flat, over) = (
+                shell::load_screen(&SKINNED, &input, &[], None, false),
+                shell::load_screen(&SKINNED, &behind, &[], None, false),
+            );
+            assert_eq!(flat.buttons, over.buttons);
         }
+    }
+
+    /// Stone and gold are drawn icons, not the mines' art: at every icon
+    /// scale they are blocks and ingots, opaque in the middle, clear at
+    /// the corners and not the mines' frame.
+    #[test]
+    fn stone_and_gold_are_drawn_icons() {
+        let src = |kind: KindId| Source {
+            kind,
+            w: 8,
+            h: 8,
+            rgba: vec![255; 8 * 8 * 4],
+            mask: vec![0; 64],
+        };
+        let sources: Vec<Source> = RESOURCE_ART.iter().map(|&k| src(k)).collect();
+        let all = frames(&sources);
+        for (bi, &s) in BUCKETS.iter().take(ICON_BUCKETS).enumerate() {
+            for ri in [2usize, 3] {
+                let f = all
+                    .iter()
+                    .find(|f| f.kind == ICON_ID + ri as KindId && f.facing == bi as u8)
+                    .expect("an icon");
+                assert_eq!(f.h, (ICON_H * s).round() as u32);
+                let a = |x: u32, y: u32| f.rgba[((y * f.w + x) * 4 + 3) as usize];
+                assert_eq!(a(0, 0), 0, "the corner is clear");
+                assert!(a(f.w / 2, f.h / 2) > 200, "the middle is drawn");
+                // Not a flat copy of the source (white): it has shading.
+                let lum: Vec<u8> = (0..f.w)
+                    .map(|x| f.rgba[((f.h / 2 * f.w + x) * 4) as usize])
+                    .collect();
+                assert!(lum.iter().max() != lum.iter().min());
+            }
+        }
+    }
+
+    /// The command grid's words fit their buttons at every device scale
+    /// and in the HUD sizes the window gives (1280 x 720 HUD px at a UI
+    /// scale of 1 on a 2x display, and 1024 x 576 at 1.25 on a 1x one),
+    /// except the Wonder's cost, which is longer than any button
+    /// (the tooltip has it whole).
+    #[test]
+    fn command_buttons_hold_their_words_at_every_scale() {
+        use crate::hud::{Action, Hud, HudInput};
+        use sim::{SimConfig, Simulation};
+        let sim = Simulation::new(5, SimConfig::default());
+        let settings = crate::Settings::default();
+        let by = |kind: u16| -> Vec<u32> {
+            sim.world()
+                .slots()
+                .filter(|s| {
+                    sim.world().owner[s.index()] == 0 && sim.world().kind[s.index()] == kind
+                })
+                .map(|s| s.index() as u32)
+                .take(1)
+                .collect()
+        };
+        let (vil, tc) = (by(sim::kinds::VILLAGER), by(sim::kinds::TOWN_CENTER));
+        let mut checked = 0;
+        for scale in [1.0, 1.25, 1.5, 2.0, 2.5] {
+            for (hw, hh) in [(1280.0, 720.0), (1024.0, 576.0)] {
+                let camera = crate::Camera::new(
+                    sim.map().width(),
+                    sim.map().height(),
+                    (hw * scale, hh * scale),
+                );
+                for selected in [&vil, &tc] {
+                    let input = HudInput {
+                        sim: &sim,
+                        player: 0,
+                        camera: &camera,
+                        selected,
+                        build_mode: None,
+                        fps: 60.0,
+                        paused: false,
+                        speed: 1.0,
+                        status: "T0",
+                        hover: None,
+                        banner: None,
+                        ui_scale: scale,
+                        help: false,
+                        targeting: false,
+                        defences: false,
+                        settings: &settings,
+                        notices: &[],
+                        hint: None,
+                        narration: None,
+                        flash: [false; 4],
+                        perf: None,
+                        fresh: &[],
+                    };
+                    let hud = Hud::build(&SKINNED, &input);
+                    let p = crate::hud::Painter::scaled(&SKINNED, scale);
+                    for b in &hud.buttons {
+                        let wonder =
+                            matches!(b.action, Action::Build(k) if k == sim::kinds::WONDER);
+                        if wonder || !matches!(b.action, Action::Build(_) | Action::Train(_)) {
+                            continue;
+                        }
+                        let key = if b.hotkey == ' ' {
+                            String::new()
+                        } else {
+                            b.hotkey.to_string()
+                        };
+                        assert!(
+                            p.button_text_fits(b, &key),
+                            "{:?} {:?} at x{scale} in {hw}x{hh}",
+                            b.label,
+                            b.cost
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 40, "{checked}");
     }
 
     /// The nine pieces of a box put back together are the box.

@@ -131,7 +131,14 @@ impl Control {
 }
 
 /// The HUD sizes the player can pick, on top of the display's scale.
-pub const UI_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
+pub const UI_SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+/// The HUD size a new settings file starts with. The new look's small
+/// text is 7 HUD px tall in capitals, a footnote's size on a 13 to 14 inch
+/// laptop (14 device px on a 2x display); 1.25 makes it 9 (18 device px on
+/// a 2x display), a body text's, and everything fits at it down to a
+/// 1280x720 window (`docs/look/ui.md`, "Size").
+pub const DEFAULT_UI_SCALE: f32 = 1.25;
 
 /// Everything the settings file holds. Fields missing from an older file
 /// take their defaults, so a file never fails to load for being old.
@@ -178,7 +185,7 @@ pub const VOLUME_STEP: i32 = 10;
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            ui_scale: 1.0,
+            ui_scale: DEFAULT_UI_SCALE,
             edge_scroll: true,
             fullscreen: false,
             bindings: Control::ALL
@@ -422,11 +429,15 @@ mod tests {
     #[test]
     fn the_file_round_trips_and_an_old_file_takes_defaults_for_what_it_lacks() {
         let mut s = Settings::default();
+        assert_eq!(s.ui_scale, DEFAULT_UI_SCALE);
         s.cycle_scale(1);
         assert_eq!(s.ui_scale, 1.5);
         s.cycle_scale(1);
         s.cycle_scale(1);
         assert_eq!(s.ui_scale, 1.0, "wraps");
+        s.cycle_scale(1);
+        assert_eq!(s.ui_scale, 1.25);
+        s.cycle_scale(-1);
         s.cycle_scale(-1);
         assert_eq!(s.ui_scale, 2.0);
         s.edge_scroll = false;

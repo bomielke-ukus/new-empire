@@ -20,10 +20,12 @@ text, one record a line:
     glyph CODE X Y W H BX BY ADVANCE         a glyph of the bake above it:
                                              its rectangle in the atlas, its
                                              top left from the pen on the
-                                             baseline, and its hinted advance,
-                                             whole px (the game rounds the
-                                             tracking and kerning to whole px
-                                             too, so pens stay on the grid)
+                                             baseline, and its advance, the
+                                             face's own, fractional px (the
+                                             game keeps the pen fractional,
+                                             rounds the tracking down and puts
+                                             each glyph on the nearest whole
+                                             pixel)
 
 The text the UI draws is upper case (`view::font`), so lower case is not
 baked; the small sizes carry all printable ASCII but lower case, the large
@@ -83,9 +85,13 @@ def kerning(path, chars):
 
 def render(path, size, chars):
     f = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
-    # The hinted advance, a whole pixel, so a line's pens land on the pixel
-    # grid the glyphs were hinted for and the spacing stays even.
-    hinted = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC)
+    # The face's own advance, unhinted and fractional: the hinter rounds
+    # every advance to a whole pixel, which at the sizes between the baked
+    # caps (a 9 px cap for a 1.25x UI scale's 8.75) makes a line 5 to 9%
+    # wider than the face's proportions, and cuts what fits a button at 1x.
+    # The game keeps the running pen fractional and puts each glyph on the
+    # nearest whole pixel (`view::skin`, `Font::layout`).
+    hinted = f
     ascent, _ = f.getmetrics()
     glyphs = []
     for ch in chars:

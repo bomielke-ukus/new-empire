@@ -119,6 +119,18 @@ Readability at game size first: a unit is 40 to 50 px tall at zoom 1.
   half outward, so the body shows beside it; a swung tool is aimed (`aimw`,
   `aimup`) so that wound up it points up and back over the right shoulder,
   never straight behind the head, and lands a little right of the body.
+- **Facing the camera and away** (S, N): what would be edge-on there is
+  turned to show. A figure with `flat_tools` rolls its held blade about
+  the handle so its flat faces the camera in every facing (pose key
+  `tflat`, `units.flat_to`; not a dropped tool, which lies flat): the
+  axeman's, the swordsman's and the villager's. A figure can be turned off
+  a facing's axis (`Figure.facing_yaw`): riders and the chariot 26 and 14
+  degrees in S and N so the horse's flank shows, the gazelle 34, the
+  bowman while it draws (so the bow is never aimed straight at the
+  camera). A figure posed per facing (`Figure.facing`, `facing_key`) is
+  rebuilt for each facing by the exporter (`unitexport.Stage.pose`); a
+  ship braces its square sails toward the camera (`Ship.braced`), so a
+  ship seen broadside (W, E) does not carry its sail edge-on.
 - **Tell the kinds apart by shape first** (`units_foot.py`'s docstring):
   weapon, shield shape, headgear and cloak differ between every two
   infantry kinds, and each has large player-colour areas.

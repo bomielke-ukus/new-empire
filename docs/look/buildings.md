@@ -186,8 +186,7 @@ Its rubble should be floating planks rather than a heap: a dock declares
 
 ## Smoke, flags and fire
 
-Built for smoke and fire; flags are built through the pipeline but no
-building uses them yet (see "Flags" below).
+Built for smoke, flags and fire.
 
 ### Attachment points
 
@@ -207,8 +206,18 @@ into the manifest, in authored pixels like the anchor, for the standing
 - **Smoke** (`SmokeDark` for a forge) is lifted, if the model hides the
   point from the camera, until it is seen: smoke from a courtyard hearth
   rises from behind the wall in front of it.
-- **Fire**: unless the model places its own `attach_fire` empties, the
-  exporter finds them: the camera's rays every 4 px across the cell, kept
+- **Fire**: every building with stages places its own `attach_fire`
+  empties (`greek.place_fires`, applied to a module's builders by
+  `with_fires` just before its `SETS`): the camera's rays every 0.045 unit
+  across the built model, kept where they land facing the camera on its
+  mass (not a pole, a cloth, a plant or the player's colour) between 0.42
+  and 0.88 of the height of its visible top, with neighbours round them that
+  do too, so on roofs and upper walls, never at a wall's foot and never so
+  high the flames stand on nothing; the first nearest the upper middle, each
+  next the farthest on screen from those chosen, leaning toward the higher.
+  How many: 2 for a 1 x 1 building, 3 for 2 x 2 and for a dock, 4 for a
+  town centre, 5 for a Wonder. For a model with no `attach_fire` (the walls
+  and gates), the exporter finds them: the camera's rays every 4 px across the cell, kept
   where they land on the building's own mass (above 0.4 of a unit, facing
   the camera, not a pole, a rod, a sheet such as a cloth or door, a plant
   or anything in the player's colour) with neighbours 12 px round that do
@@ -217,15 +226,15 @@ into the manifest, in authored pixels like the anchor, for the standing
   2 x 2, 4 for 3 x 3, 5 for a Wonder, 1 for a wall post or gate, none for a
   farm or a resource; `fires=N` in a `SETS` entry overrides (docks: 3).
 - **Flag** points are written only for a model built without its own cloth
-  (kwargs `"flags": False`); none is, so none is written yet.
+  (kwargs `"flags": False`, see "Flags").
 
 Who smokes now (placed by hand in the four architecture modules):
 
 | | house | town centre | temple | siege workshop (dark) |
 |-|-|-|-|-|
-| Greek | the ridge (smoke out through the tiles) | the hall's ridge | the altar's fire | a smith's hearth under the frame |
+| Greek | a chimney pot on the ridge | a chimney pot on the hall's ridge | the altar's fire | a smith's hearth under the frame |
 | Egyptian | the yard's bread oven | a hearth on the upper roof | incense, from the sanctuary's roof | the shed |
-| Mesopotamian | the roof terrace | the gate's brazier | the terrace's brazier | under the reeds |
+| Mesopotamian | the yard's bread oven (not the roof, under its shade) | the gate's brazier | the terrace's brazier | under the reeds |
 | Asian | the kitchen's chimney | the incense in the ding | the incense in the ding | the shed |
 
 No store, market, stable, range, academy, government centre, dock, tower
@@ -261,11 +270,11 @@ soft rim broken by noise, so the sheet's alpha is soft and straight.
 
 | set | frames | ms | what |
 |-|-|-|-|
-| `fx_smoke` | 16 | 125 | eleven grey-white puffs, each born every 1/11 of the loop, rising 2 units, swelling, drifting right, thinning; shaded as balls lit from the sun's side |
+| `fx_smoke` | 16 | 125 | one soft plume: 22 puffs with very soft rims, each born every 1/22 of the loop and overlapping its neighbours well over half, rising 2.2 units (slowing), swelling, leaning right with the wind, thinning; shaded as balls lit from the sun's side, the core a little darker and warmer than the rim so it shows on white marble. The builders raise Cycles' transparent bounces to 64: past the default 8 a ray stops on the last disc and draws it solid |
 | `fx_smoke_dark` | 16 | 125 | the same, sooty |
-| `fx_fire_small` | 8 | 100 | six flame tongues (three stacked discs each: yellow core, orange, red rim) under half a tile across, a breathing glow, a wisp of dark smoke |
-| `fx_fire_large` | 8 | 100 | three clusters of taller tongues, a wider glow, dark smoke on the fire's loop |
-| `fx_flag` | 8 | 125 | a flag's cloth (player colour, gold stripe) waving from a pole's top; masked |
+| `fx_fire_small` | 8 | 100 | six flame tongues (three stacked discs each: yellow core, orange, red rim) under half a tile across, a breathing glow, a dark column of smoke out of the tips |
+| `fx_fire_large` | 8 | 100 | three clusters of taller tongues, a wider glow, a dense dark column rolling out of the flames on the fire's loop (behind them) |
+| `fx_flag` | 8 | 125 | a flag's cloth 0.72 x 0.44 (player colour, a gold stripe across its middle) waving from a pole's top: a wave running to the fly, growing toward it, the folds lit; masked |
 
 Every loop divides the renderers' clock's period (512 s), so it wraps
 unseen.
@@ -289,16 +298,36 @@ clock in a match, the editor and the title's diorama.
 `mapview --scenario burning` is the town with five buildings hurt to each
 step by player 1's axemen, spawned beside them and taken away again.
 
-### Flags (future work)
+### Flags
 
-The models keep their static flags: animating them would draw the cloth
-twice. To animate them: give the flag helpers (`greek.flag`,
-`egyptian.flagpole`, `asian.flag`) an `attach_flag` empty at the pole's top
-and a `flags` keyword that leaves the cloth out, set `"flags": False` in the
-`SETS` kwargs, and re-export every set in full (about 2.5 hours at `--jobs
-2`); the exporter then writes the flag points and the view draws `fx_flag`
-there with no further change. Chimney pots for the Greek houses and town
-centre (which smoke through their roofs) want the same re-export.
+The main flag of a town centre, a government centre, a Wonder, a watch
+tower, a dock and a barracks is the animated `fx_flag`; small pennants
+(houses, stores, ranges' lane flags, market flags), hanging banners and
+standards stay static cloth in the model. The flag helpers (`greek.flag`,
+which the Mesopotamian buildings use too, `egyptian.flagpole`,
+`asian.flag`) take `flags`: `False` draws the pole and finial alone and an
+`attach_flag` empty where the cloth's hoist would be; those six builders
+take `flags` and pass it to their main flag only, and their `SETS` entries
+set `"flags": False`. So with the new art the flag is in the owner's colour
+from the view (`fx_flag`'s mask), waves out of step with its neighbours
+(the phase hash), and is absent on a site, a part-built frame and the
+rubble (the view draws effects on finished standing buildings only; the
+stages show the bare pole). The Greek and Asian barracks and the Asian and
+Mesopotamian docks had no flying flag; each has one now. One size for all:
+a town centre's flag is smaller than its old static one was (1.0 x 0.62),
+a tower's larger.
+
+### Stage fixes outside stages.py
+
+`stages.py` is in every unit set's export hash too (`export_all.digest`),
+so the building modules import `stages_fix.py`, which wraps two of its
+functions in the export process: a strongly saturated wall colour (the
+Ishtar gate's blue glaze) gives way to the commonest earthy one, so a
+glazed gate's rubble is brick, not blue; and in a flat set (a farm) the
+crops are squashed to 35% and 70% of their height in construction 1 and 2,
+so the field grows (they were cut at a share of the field shelter's height,
+which left them whole). Fold it into `stages.py` the next time the units
+are re-exported anyway.
 
 ## Memory
 

@@ -1776,10 +1776,16 @@ impl App {
     fn frame_shell(&mut self, now: Instant, dt: f32) {
         self.hear_title();
         // The title, the campaigns and a briefing stand over the diorama.
+        // With the new art on, the setup, load, replays, settings and
+        // editor's front door stand over it too, dimmed by the skin.
         let behind = matches!(
             self.shell,
             Shell::Title | Shell::Campaigns | Shell::Briefing
-        );
+        ) || (self.art.is_some()
+            && matches!(
+                self.shell,
+                Shell::Setup | Shell::Load | Shell::Replays | Shell::Settings | Shell::EditorStart
+            ));
         if behind && self.diorama.is_none() {
             match view::diorama::Diorama::new() {
                 Ok(d) => {

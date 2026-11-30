@@ -415,7 +415,7 @@ pub fn editor_start(
     error: Option<&str>,
 ) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let pw = (s.vw - 40.0).min(640.0);
     let shown = rows.len().min(14);
     let ph = 150.0 + shown.max(1) as f32 * 24.0 + 50.0;

@@ -109,6 +109,39 @@ def two_bone(a, t, la, lb, pole):
     return a + u * x + n * h, a + u * dist
 
 
+# The authored facings' turns of the figure (export.FACINGS; the figure
+# faces +X and is turned, never the camera) and the way to the camera from
+# the figure in the world (the game's 2:1 view: 30 degrees up, from +X -Y).
+FACING_YAW = {"S": -45.0, "SW": -90.0, "W": -135.0, "NW": -180.0, "N": -225.0}
+TO_CAMERA = V((math.cos(math.radians(30)) * math.sqrt(0.5),
+               -math.cos(math.radians(30)) * math.sqrt(0.5), math.sin(math.radians(30))))
+
+
+def view_dir(facing, extra=0.0):
+    """The way to the camera in the figure's own frame when it is turned to
+    `facing` (and `extra` degrees more)."""
+    return R("Z", -(FACING_YAW[facing] + extra)).to_3x3() @ TO_CAMERA
+
+
+def flat_to(M, view, w=1.0):
+    """The tool frame M rolled about its own axis (X) so that its flat (the
+    plane of X and Z, a blade's or an axe head's face) turns toward `view`
+    by w (0..1); the roll is at most a quarter turn either way (a flat
+    plate looks the same from both sides)."""
+    a = M.to_3x3() @ V((1, 0, 0))
+    y = M.to_3x3() @ V((0, 1, 0))
+    vp = V(view) - a * V(view).dot(a)
+    if vp.length < 1e-4:
+        return M
+    vp.normalize()
+    ang = math.atan2(a.dot(y.cross(vp)), y.dot(vp))
+    if ang > math.pi / 2:
+        ang -= math.pi
+    elif ang < -math.pi / 2:
+        ang += math.pi
+    return M @ Matrix.Rotation(ang * w, 4, "X")
+
+
 class Rig:
     """Joint positions and frames of a figure in a pose (anim.py's keys).
     World frame = the figure's (X forward, origin on the ground)."""
@@ -163,6 +196,8 @@ class Rig:
                 M = Matrix(((a.x, y.x, up.x, 0), (a.y, y.y, up.y, 0), (a.z, y.z, up.z, 0),
                             (0, 0, 0, 1)))
                 M.translation = self.hand["R"]
+            if p.get("tflat", 0) > 0 and "vx" in p:
+                M = flat_to(M, V((p["vx"], p["vy"], p["vz"])), p["tflat"])
             self.tool = M
         # IK hands
         pole = {"L": V((-0.35, 0.8, -0.55)), "R": V((-0.35, -0.8, -0.55))}
@@ -319,9 +354,9 @@ def tool_mesh(b, M, kind):
             b.seg((0.76, 0, 0), (0.80, 0, 0), 0.026, 0.026, mat("leather", rough=0.8), n=6)
         elif kind == "club":
             # a knobbed club, thick at the head
-            b.seg((-0.08, 0, 0), (0.24, 0, 0), 0.028, 0.034, wood, n=7)
-            b.seg((0.22, 0, 0), (0.56, 0, 0), 0.044, 0.078, dark, n=8)
-            b.ball((0.56, 0, 0), 0.078, dark, n=8)
+            b.seg((-0.08, 0, 0), (0.24, 0, 0), 0.030, 0.036, wood, n=7)
+            b.seg((0.22, 0, 0), (0.58, 0, 0), 0.048, 0.090, dark, n=8)
+            b.ball((0.58, 0, 0), 0.090, dark, n=8)
             for k, (x, a) in enumerate(((0.38, 0), (0.46, 120), (0.53, 240), (0.44, 300),
                                         (0.58, 60))):
                 c, sn = math.cos(math.radians(a)), math.sin(math.radians(a))
@@ -334,12 +369,18 @@ def tool_mesh(b, M, kind):
             b.cube((0.53, 0, -0.03), (0.09, 0.06, 0.09), dark)
             b.seg((0.53, 0, -0.06), (0.53, 0, -0.14), 0.022, 0.004, iron, n=5)
         elif kind == "sword":
-            # a bronze leaf-bladed sword, the blade's flat facing Z
-            b.seg((-0.07, 0, 0), (0.05, 0, 0), 0.020, 0.020, mat("leather", rough=0.8), n=6)
-            b.ball((-0.08, 0, 0), 0.026, gold(), n=6)
-            b.cube((0.055, 0, 0), (0.025, 0.12, 0.035), gold())
-            b.plate([(0.06, -0.024), (0.30, -0.034), (0.52, -0.026), (0.62, 0.0),
-                     (0.52, 0.026), (0.30, 0.034), (0.06, 0.024)], 0.014, bronze(),
+            # a broad leaf-bladed sword, the blade's flat facing Y (its
+            # face, turned to the camera by `tflat`), pale bright iron with
+            # a darker fuller so it reads against the gold helmet and the
+            # tunic at game size
+            b.seg((-0.07, 0, 0), (0.05, 0, 0), 0.022, 0.022, mat("leather", rough=0.8), n=6)
+            b.ball((-0.08, 0, 0), 0.028, gold(), n=6)
+            b.cube((0.055, 0, 0), (0.03, 0.035, 0.15), gold())
+            b.plate([(0.06, -0.034), (0.32, -0.050), (0.56, -0.036), (0.68, 0.0),
+                     (0.56, 0.036), (0.32, 0.050), (0.06, 0.034)], 0.016,
+                    mat((0.84, 0.86, 0.90), rough=0.32, metal=0.5), frame=R("X", 90))
+            b.plate([(0.08, -0.010), (0.52, -0.010), (0.58, 0.0), (0.52, 0.010),
+                     (0.08, 0.010)], 0.020, mat((0.42, 0.44, 0.48), rough=0.4, metal=0.5),
                     frame=R("X", 90))
         elif kind == "gladius":
             # the legionary's short iron sword
@@ -390,7 +431,7 @@ def shield_mesh(b, r, player, blazon):
     d = (ha - el).normalized()
     n = (n - d * n.dot(d)).normalized()
     mid = el + (ha - el) * 0.5
-    _aspis(b, mid + n * 0.085, n, player, blazon, Rr=0.25)
+    _aspis(b, mid + n * 0.085, n, player, blazon, Rr=0.27)
 
 
 # -------------------------------------------------------------- figures
@@ -406,6 +447,19 @@ class Figure:
     speed = 1.0                  # tiles a second (kinds.rs), for the walk
     animations = ()              # [(name, frames, ms, loops, impact)]
     seed = 0
+    # The facing being rendered (S, SW, W, NW, N), set by the exporter
+    # before each build (unitexport.Stage.pose), None in other previews.
+    # A figure whose pose depends on it returns the facing from
+    # facing_key() (the exporter then rebuilds it for each facing); one
+    # turned off the facing's axis returns degrees from facing_yaw().
+    facing = None
+    flat_tools = False           # turn a held blade's flat to the camera (pose `tflat`)
+
+    def facing_key(self, name):
+        return self.facing if self.flat_tools else None
+
+    def facing_yaw(self, name, facing):
+        return 0.0
 
     def __init__(self):
         self.bd = Build()
@@ -421,8 +475,22 @@ class Figure:
         if fn is None:
             raise SystemExit("%s has no pose for %s" % (type(self).__name__, name))
         if name in ("death", "decay"):
-            return fn(t, n) if name == "decay" else fn(t)
-        return fn(t)
+            p = fn(t, n) if name == "decay" else fn(t)
+        else:
+            p = fn(t)
+        if self.facing is not None:
+            v = view_dir(self.facing, self.facing_yaw(name, self.facing))
+            p.update(vx=v.x, vy=v.y, vz=v.z)
+            p = self.face(p, name, self.facing)
+        return p
+
+    def face(self, p, name, facing):
+        """The pose adjusted for the facing it is seen in (with facing_key):
+        by default a figure with flat_tools turns its blade's flat to the
+        camera (not a dropped one, which lies flat on the ground)."""
+        if self.flat_tools and p.get("aimw", 0) > 0 and name not in ("death", "decay"):
+            p["tflat"] = max(p["tflat"], self.flat_tools)
+        return p
 
     def walk_pose(self, t, base, arms=28, which="LR"):
         p = anim.walk(t, self.speed, 0.8, self.bd.leg, base=base)
@@ -505,6 +573,7 @@ def carry_load(b, r, kind, rnd):
 
 class Villager(Figure):
     speed = 0.9
+    flat_tools = 1.0             # the axe's and the hoe's blades to the camera
     animations = [(n,) + anim.FOOT[n] for n in ("idle", "walk", "attack", "death", "decay")] + \
         [(n,) + anim.VILLAGER_WORK[n] for n in ("build", "carry_food", "carry_gold", "carry_stone",
                                                   "carry_wood", "chop", "farm", "forage", "mine")]
@@ -697,7 +766,7 @@ class Hoplite(Figure):
             inn, out = [], []
             for i in range(11):
                 a = math.radians(-50 + 175 * i / 10)
-                hh = 0.085 if i < 8 else 0.085 + 0.025 * (i - 7)
+                hh = 0.10 if i < 8 else 0.10 + 0.025 * (i - 7)
                 inn.append((0.126 * math.sin(a), 0.012 + 0.126 * math.cos(a)))
                 out.append(((0.128 + hh) * math.sin(a), 0.012 + (0.128 + hh) * math.cos(a)))
             b.plate(inn + list(reversed(out)), 0.075, crest_m, frame=R("X", 90))

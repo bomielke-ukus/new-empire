@@ -365,7 +365,10 @@ fn render_screen(a: &Args, name: &str) -> Result<(), String> {
     // The title, the campaigns and a briefing stand over the diorama (`view::diorama`),
     // drawn with the rendered sets as the game draws it; `--ticks` plays
     // it on that far.
-    let behind = matches!(name, "title" | "campaigns" | "briefing");
+    // With `--look 1` the setup, load and settings screens stand over it too,
+    // dimmed, as the game has them.
+    let behind = matches!(name, "title" | "campaigns" | "briefing")
+        || (a.look && matches!(name, "setup" | "load" | "settings" | "settings-letters"));
     let sheet_dir = a.assets.clone().or_else(view::sheets::default_dir);
     let atlas = if behind {
         let (sheets, _) = load_sheets(a, view::sprites::Architectures::ALL);

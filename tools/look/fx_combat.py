@@ -47,24 +47,53 @@ def _along(ob, d, up=0.0):
     ob.rotation_euler = v.to_track_quat("Z", "Y").to_euler()
 
 
+def _streak(parent, head, tail, width, colour, opacity, key):
+    """A soft streak facing the camera from `tail` to `head` (world points),
+    `width` across: a long disc, brightest at its middle."""
+    m = _disc_material(key, colour, colour, opacity, False, 0.0, 5, soft=0.9)
+    a = Vector(head) - Vector(tail)
+    a = a - TOWARD * a.dot(TOWARD)            # in the camera's plane
+    if a.length < 1e-4:
+        return None
+    half = a.length / 2
+    a.normalize()
+    p = TOWARD.cross(a).normalized()
+    n = 16
+    vs = [(0.0, 0.0, 0.0)] + [(math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n), 0.0)
+                              for i in range(n)]
+    fs = [(0, 1 + i, 1 + (i + 1) % n) for i in range(n)]
+    ob = lib.mesh(vs, fs, m, parent=parent, name="fx_streak")
+    c = (Vector(head) + Vector(tail)) / 2
+    ob.matrix_world = Matrix(((a.x * half, p.x * width, TOWARD.x, c.x),
+                              (a.y * half, p.y * width, TOWARD.y, c.y),
+                              (a.z * half, p.z * width, TOWARD.z, c.z), (0, 0, 0, 1)))
+    ob.visible_shadow = False
+    return ob
+
+
 @_no_ground
 def arrow(frame=0, player=BLUE, length=0.62):
     """An arrow flying toward facing `frame`, nose a little down: a pale
-    shaft, a dark iron head, the fletching in the owner's colour."""
+    shaft thick enough to read at zoom 1, a dark iron head, broad fletching
+    in the owner's colour, and a faint motion streak behind it."""
     r = lib.empty("fx_arrow")
     d = _facing(frame)
     pivot = lib.empty("arrow", (0, 0, 0.0), parent=r)
-    lib.cyl(0.018, length, (0, 0, 0), mat((0.82, 0.70, 0.50), rough=0.7), parent=pivot,
+    lib.cyl(0.030, length, (0, 0, 0), mat((0.95, 0.86, 0.66), rough=0.6), parent=pivot,
             segs=8, name="shaft")
-    lib.cyl(0.045, 0.13, (0, 0, length / 2 + 0.06), mat((0.22, 0.22, 0.24), metal=0.6,
+    lib.cyl(0.062, 0.15, (0, 0, length / 2 + 0.07), mat((0.20, 0.20, 0.22), metal=0.6,
             rough=0.4), parent=pivot, r_top=0.0, segs=8, name="head")
     for i in range(3):
         a = 2 * math.pi * i / 3
-        vs = [(0, 0, -length / 2 + 0.02), (0, 0, -length / 2 + 0.17),
-              (0.07, 0, -length / 2 - 0.01)]
-        ob = lib.mesh(vs, [(0, 1, 2)], mat(player, rough=0.8), parent=pivot, name="fletch")
+        vs = [(0, 0, -length / 2 + 0.0), (0, 0, -length / 2 + 0.22),
+              (0.11, 0, -length / 2 - 0.03), (0.10, 0, -length / 2 + 0.06)]
+        ob = lib.mesh(vs, [(0, 1, 3, 2)], mat(player, rough=0.6), parent=pivot, name="fletch")
         ob.rotation_euler = (0, 0, a)
     _along(pivot, d, up=-0.12)
+    bpy.context.view_layer.update()
+    v = (d + Vector((0, 0, -0.12))).normalized()
+    tail = -v * (length / 2)
+    _streak(r, tail + v * 0.05, tail - v * 0.42, 0.035, (1.0, 0.98, 0.92), 0.45, "arrow_streak")
     for ob in r.children_recursive:
         ob.visible_shadow = False
     return r
@@ -101,12 +130,21 @@ def spark(frame=0):
     gone by the last frame."""
     r = lib.empty("fx_spark")
     t = frame / SPARK_FRAMES
-    core = 0.95 * (1.0 - t) ** 1.5
+    core = 1.0 * (1.0 - t) ** 1.3
     if core > 0.02:
-        m = _disc_material("flash", (1.0, 0.98, 0.86), (1.0, 0.78, 0.32), core, False, 0.15, 3,
-                           soft=0.9)
-        disc((0, 0, 0), 0.11 + 0.08 * t, m, r, name="fx_flash")
-    _ring(t, r, 6, 0.04, 0.26, (1.0, 0.86, 0.45), 0.95, 0.035, 11)
+        m = _disc_material("flash", (1.0, 1.0, 0.94), (1.0, 0.70, 0.20), core, False, 0.15, 3,
+                           soft=0.8)
+        disc((0, 0, 0), 0.16 + 0.10 * t, m, r, name="fx_flash")
+    # a star of bright rays, shooting out and thinning (easy to spot in a
+    # melee at zoom 1)
+    if t < 0.75:
+        for k in range(5):
+            a = 2 * math.pi * (k + 0.2) / 5 + 0.3
+            dirv = RIGHT * math.cos(a) + UP * math.sin(a) * 0.9
+            r0, r1 = 0.03 + 0.14 * t, 0.20 + 0.20 * t
+            _streak(r, dirv * r1, dirv * r0, 0.022 * (1 - t), (1.0, 0.95, 0.70),
+                    0.95 * (1 - t), "spark_ray%d" % frame)
+    _ring(t, r, 7, 0.05, 0.34, (1.0, 0.90, 0.50), 1.0, 0.05, 11)
     return r
 
 
@@ -134,22 +172,45 @@ def dust(frame=0):
 
 @_no_ground
 def birds(frame=0):
-    """Five small birds in a loose V, wings beating out of step a little:
-    dark, seen from far above."""
+    """Five birds in a loose V, wings beating out of step a little, seen
+    from below as they are high overhead: pale bellies and wing linings,
+    dark heads, tails and wing tips, the wings swept and pointed; the
+    stroke reads as the span shortening and lengthening (up, level, down).
+    Turned to face the camera so the wings never foreshorten to a stroke
+    (they are far, flat things up there)."""
     r = lib.empty("fx_birds")
-    body = mat((0.16, 0.15, 0.17), rough=0.9)
-    spots = [(0.0, 0.0), (-0.22, 0.16), (-0.22, -0.16), (-0.44, 0.30), (-0.42, -0.33)]
+    dark = mat((0.22, 0.20, 0.22), rough=0.9)
+    pale = mat((0.86, 0.84, 0.78), rough=0.9)
+    lining = mat((0.68, 0.66, 0.62), rough=0.9)
+    spots = [(0.0, 0.0), (-0.24, 0.18), (-0.24, -0.18), (-0.48, 0.34), (-0.46, -0.37)]
+    # a wing's outline in its own frame (x forward, y out along the span),
+    # and its dark tip
+    wing = [(0.04, 0.0), (0.035, 0.07), (-0.005, 0.16), (-0.05, 0.185), (-0.025, 0.08),
+            (-0.035, 0.0)]
+    tip = [(0.0, 0.135), (-0.005, 0.16), (-0.05, 0.185), (-0.035, 0.125)]
     for k, (x, y) in enumerate(spots):
         phase = 2 * math.pi * (frame / BIRD_FRAMES + k * 0.17)
-        lift = 0.07 * math.sin(phase)
+        flap = 42 * math.sin(phase)            # degrees: up (+) to down (-)
         at = Vector((x, y, 0.0))
-        lib.sphere(0.022, at, body, scale=(1.8, 0.8, 0.8), parent=r, segs=8, name="bird")
+        # local -Z is toward the camera (seen from below)
+        lib.sphere(0.034, at, pale, scale=(1.9, 0.85, 0.8), parent=r, segs=8, name="bird")
+        lib.sphere(0.02, at + Vector((0.06, 0, 0.0)), dark, parent=r, segs=6, name="head")
+        lib.mesh([(at.x - 0.05, at.y, -0.005), (at.x - 0.11, at.y + 0.03, -0.005),
+                  (at.x - 0.11, at.y - 0.03, -0.005)], [(0, 1, 2)], dark, parent=r, name="tail")
         for side in (-1, 1):
-            vs = [(at.x + 0.025, at.y, at.z), (at.x - 0.03, at.y, at.z),
-                  (at.x - 0.005, at.y + side * 0.11, at.z + lift)]
-            lib.mesh(vs, [(0, 1, 2)], body, parent=r, name="wing")
-    # Flying toward the game's facing 7 (+x-y): up and to the right on screen.
-    r.rotation_euler = (0, 0, math.radians(45))
+            M = (Matrix.Translation(at) @ Matrix.Rotation(math.radians(-side * flap), 4, "X"))
+            lo = [M @ Vector((wx, side * wy, -0.003)) for wx, wy in wing]
+            hi = [M @ Vector((wx, side * wy, 0.003)) for wx, wy in wing]
+            tp = [M @ Vector((wx, side * wy, -0.006)) for wx, wy in tip]
+            lib.mesh([tuple(v) for v in lo], [tuple(range(len(wing)))], lining, parent=r,
+                     name="lining")
+            lib.mesh([tuple(v) for v in hi], [tuple(range(len(wing)))], dark, parent=r,
+                     name="wing")
+            lib.mesh([tuple(v) for v in tp], [tuple(range(len(tip)))], dark, parent=r,
+                     name="wingtip")
+    # Flying toward the game's facing 7 (+x-y): along the screen's right,
+    # the belly to the camera.
+    r.matrix_world = Matrix((RIGHT, -UP, -TOWARD)).transposed().to_4x4()
     for ob in r.children_recursive:
         ob.visible_shadow = False
     return r

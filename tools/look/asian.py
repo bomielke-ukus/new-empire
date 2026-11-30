@@ -44,17 +44,23 @@ from greek import (WALL_DIRECTIONS, _arm_outline, _along, _gate_line, _wall_link
 VERMILION = (0.44, 0.15, 0.11)    # oxblood lacquer: doors, beams, rails
 VERM_DK = (0.28, 0.10, 0.07)
 TIMBER = (0.46, 0.32, 0.20)       # posts and frames, oiled wood
-TILE = (0.33, 0.41, 0.39)          # grey-green glazed-less tile
-TILE_DK = (0.22, 0.28, 0.28)
+# Roofs differ by kind, so a town reads from above: grey tile on the
+# halls of state and war, green glaze on the temple and the academy, bark
+# shingle on the granary, thatch on the cottage. All lighter than real
+# tile: from the game's height a roof is most of what is seen.
+TILE = (0.47, 0.51, 0.51)          # grey unglazed tile
+TILE_DK = (0.34, 0.38, 0.38)
+GLAZE = (0.22, 0.56, 0.38)         # the academy's green glaze
+SHINGLE = (0.58, 0.42, 0.28)       # bark shingle: the granary, the shop
 TEMPLE_TILE = (0.16, 0.38, 0.30)   # the round hall's green glaze
 THATCH = (0.74, 0.60, 0.32)
 RIDGE = (0.17, 0.20, 0.21)
 SOFFIT = (0.30, 0.20, 0.14)
-PLASTER = (0.95, 0.92, 0.84)
-OCHRE = (0.88, 0.76, 0.54)
-RAMMED = (0.78, 0.63, 0.43)
-STONE = (0.70, 0.69, 0.65)
-STONE_DK = (0.52, 0.52, 0.50)
+PLASTER = (0.96, 0.94, 0.88)
+OCHRE = (0.92, 0.82, 0.62)
+RAMMED = (0.86, 0.73, 0.53)
+STONE = (0.82, 0.80, 0.75)
+STONE_DK = (0.62, 0.61, 0.58)
 TEAL = (0.12, 0.50, 0.44)          # painted beams and brackets (qing-lu)
 JADE = (0.40, 0.66, 0.50)
 PAPER = (0.97, 0.93, 0.80)
@@ -427,14 +433,18 @@ def streamer(loc, h=1.8, player=BLUE, parent=None, w=0.24, bh=0.78, rz=0.0, seed
     return e
 
 
-def flag(loc, h=1.4, player=BLUE, parent=None, w=0.5, fh=0.32, seed=0, pennant=False):
-    """A pole with a flying flag (or a swallow-tailed pennant) in player colour."""
+def flag(loc, h=1.4, player=BLUE, parent=None, w=0.5, fh=0.32, seed=0, pennant=False, flags=True):
+    """A pole with a flying flag (or a swallow-tailed pennant) in player
+    colour. `flags=False`: the pole alone and an `attach_flag` point at its
+    top for the game's animated flag (docs/look/buildings.md, "Flags")."""
     x, y, z = loc
     cyl(0.022, h, (x, y, z + h / 2), mat(LACQUER, rough=0.5), parent=parent, segs=8)
     cyl(0.03, 0.1, (x, y, z + h + 0.04), gold(), parent=parent, segs=8, r_top=0.004)
     top = (x, y, z + h - 0.02)
     pm = mat(player, rough=0.7)
-    if pennant:
+    if not flags:
+        lib.attach("flag", top, parent)
+    elif pennant:
         cloth(w, fh, pm, top, pi / 4, parent, taper=0.85, seed=seed, wave=0.04)
     else:
         cloth(w, fh, pm, top, pi / 4, parent, seed=seed, wave=0.05)
@@ -682,7 +692,7 @@ def fence(points, parent=None, h=0.42, m=None, post=None):
     g.fence(points, parent, h, m or mat(BAMBOO_DRY, rough=0.6), post or mat(tint(BAMBOO_DRY, 0.7)), 2)
 
 
-def pad(parent, side, colour=(0.80, 0.72, 0.52)):
+def pad(parent, side, colour=(0.86, 0.79, 0.62)):
     box((side - 0.08, side - 0.08, 0.035), (0, 0, 0.012), noisy(colour, 0.1, 3.0, 1.0), parent=parent, bevel=0.012)
 
 
@@ -702,7 +712,8 @@ def stone_lion(loc, rz=0.0, parent=None, s=1.0):
     return e
 
 
-def pavilion(parent, cx, cy, z, sx, sy, h, rh, over=0.14, ridge=None, lift=0.12, posts=TIMBER, r=0.04):
+def pavilion(parent, cx, cy, z, sx, sy, h, rh, over=0.14, ridge=None, lift=0.12, posts=TIMBER, r=0.04,
+             tile=TILE):
     """Four (or six) posts and a curled hip or pyramid roof, open sides."""
     pm = mat(posts, rough=0.45)
     xs = (cx - sx / 2, cx + sx / 2)
@@ -714,16 +725,16 @@ def pavilion(parent, cx, cy, z, sx, sy, h, rh, over=0.14, ridge=None, lift=0.12,
     box((sx + 0.08, sy + 0.08, 0.07), (cx, cy, z + h - 0.035), mat(VERM_DK, rough=0.6), parent=parent)
     box((sx + 0.1, sy + 0.1, 0.03), (cx, cy, z + h - 0.09), mat(TEAL, rough=0.6), parent=parent)
     if sx >= sy:
-        roof(parent, (cx, cy), z + h, sx, sy, rh, over, ridge, lift)
+        roof(parent, (cx, cy), z + h, sx, sy, rh, over, ridge, lift, tile=tile)
     else:
         e = empty("rot", (cx, cy, 0), pi / 2, parent)
-        roof(e, (0, 0), z + h, sy, sx, rh, over, ridge, lift)
+        roof(e, (0, 0), z + h, sy, sx, rh, over, ridge, lift, tile=tile)
 
 
 # ------------------------------------------------------------ town centre
 
 
-def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """3 x 3. A great hall with a double roof on a stone platform at the
     back, a side wing, a walled court with a roofed gateway, a bronze ding,
     a drum, carts and grain."""
@@ -766,7 +777,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         yard_wall(r, a, b, 0.42, 0.1)
     for x in (-0.05, 0.75):
         cyl(0.06, 1.0, (x, -1.42, 0.5), mat(VERMILION, rough=0.45), parent=r, segs=10)
-        cyl(0.09, 0.08, (x, -1.42, 0.04), mat(STONE), parent=r, segs=10)
+        cyl(0.075, 0.08, (x, -1.42, 0.04), mat(STONE), parent=r, segs=10)
     box((0.92, 0.12, 0.09), (0.35, -1.42, 0.93), mat(VERM_DK, rough=0.6), parent=r)
     box((0.94, 0.13, 0.04), (0.35, -1.42, 0.86), mat(TEAL, rough=0.6), parent=r)
     roof(r, (0.35, -1.42), 0.98, 0.9, 0.14, 0.2, over=0.1, lift=0.1, drop=0.04)
@@ -784,7 +795,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         streamer((x, 0.05, z), 1.85, player, r, seed=int(x * 5))
     bamboo((-0.6, -1.2, z), r, 6, 1.3, seed=4)
     pine((1.2, 0.3, z), r, 0.75, seed=2)
-    flag((0.0, 0.8, zu + 0.45), 1.0, player, r, w=0.9, fh=0.56, seed=2)
+    flag((0.0, 0.8, zu + 0.45), 1.0, player, r, w=0.9, fh=0.56, seed=2, flags=flags)
     lib.attach("smoke", (0.25, -0.35, 0.72), r)     # the incense in the ding
     return r
 
@@ -905,15 +916,18 @@ def gateway(parent, x0, x1, y, h=0.95, rh=0.2, player=None, depth=0.14, plaque=T
         box((0.18, 0.035, 0.07), ((x0 + x1) / 2, y - depth / 2 - 0.02, h - 0.2), gold(), parent=parent)
 
 
-def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """2 x 2. A walled drill yard behind a roofed gate, a hall along the back
     with racks of dagger-axes and shields, a war drum, a straw dummy."""
     r = empty("barracks", loc, rot_z, parent)
-    pad(r, 2, (0.62, 0.48, 0.32))
+    pad(r, 2, (0.80, 0.68, 0.48))
     z = 0.03
-    x0, x1, y0, y1, h = -0.74, 0.74, 0.4, 0.78, 0.86
+    x0, x1, y0, y1, h = -0.74, 0.74, 0.4, 0.78, 0.7
     platform(x1 - x0 + 0.1, y1 - y0 + 0.08, 0.08, (0, (y0 + y1) / 2, z), r)
-    building(r, x0, x1, y0, y1, z + 0.08, h, 0.4, over=0.15, wall=OCHRE, bays=4)
+    # a low plain gabled hall (not a hip) in dark tile: the barracks' roof
+    # is one long ridge, its gable ends to the sides, behind the drill yard
+    building(r, x0, x1, y0, y1, z + 0.08, h, 0.36, over=0.15, ridge=(x1 - x0) / 2 + 0.12, wall=PLASTER, bays=4,
+             tile=TILE_DK)
     door((0, y0, z + 0.08), 0, r, w=0.36, h=0.7)
     valance(r, (x0, y0 - 0.07, 0), (x1, y0 - 0.07, 0), z + 0.08 + h - 0.08, player, 0.13)
     lattice((x1, (y0 + y1) / 2, z + 0.55), pi / 2, r, 0.18, 0.24)
@@ -933,7 +947,7 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         yard_wall(r, a, b, 0.48, 0.1)
     gateway(r, -0.28, 0.28, -0.92, 1.0, 0.22)
     for sx in (-1, 1):
-        streamer((sx * 0.42, -1.0, 0.0), 1.55, player, r, w=0.2, bh=0.62, seed=sx + 3)
+        streamer((sx * 0.42, -0.96, 0.0), 1.55, player, r, w=0.2, bh=0.62, seed=sx + 3)
     for y in (-0.6, -0.15):
         shield((0.98, y, 0.3), pi / 2, r, player, 0.8)
     # the yard: drum, straw dummy, weapon stand
@@ -949,6 +963,8 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         ji((0.05 + 0.1 * cos(a), -0.6 + 0.1 * sin(a), z), (0.05, -0.6, z + 0.95), r)
     for x in (-0.75, -0.62):
         jar((x, -0.72, z), r, 0.7)
+    # the unit's flag over the hall's ridge end
+    flag((0.52, (y0 + y1) / 2, z + 1.1), 0.85, player, r, w=0.5, fh=0.3, seed=3, flags=flags)
     return r
 
 
@@ -1037,7 +1053,7 @@ def temple(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
 # ----------------------------------------------------------- watch tower
 
 
-def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """1 x 1. A Han-style timber watchtower: a rammed-earth lower storey
     under a skirt roof, a railed lookout with a bell, a curled pyramid roof."""
     r = empty("watch_tower", loc, rot_z, parent)
@@ -1075,7 +1091,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     rod((0.26, -0.26, zl + 0.5), (0.26, -0.26, zl + 0.62), 0.005, mat(LACQUER), r, 4)
     zr = zl + 0.03 + 0.5 + 0.18
     roof(r, (0, 0), zr, lw + 0.08, lw + 0.08, 0.42, over=0.17, ridge=0, lift=0.14)
-    flag((0, 0, zr + 0.42), 0.55, player, r, w=0.42, fh=0.2, pennant=True)
+    flag((0, 0, zr + 0.42), 0.55, player, r, w=0.42, fh=0.2, pennant=True, flags=flags)
     # ladder up the +X side
     for t in (-1, 1):
         rod((0.47, 0.18 + t * 0.08, 0.02), (0.36, 0.18 + t * 0.08, zl), 0.012, "wood", r)
@@ -1102,12 +1118,13 @@ def academy(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     platform(x1 - x0 + 0.12, y1 - y0 + 0.1, 0.12, ((x0 + x1) / 2, (y0 + y1) / 2, z), r, steps="y", step_w=0.36)
     zz = z + 0.12
     hall(r, x0, x1, y0, y1, zz, h1, wall=PLASTER, brackets=False, bays=3)
-    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), zz + h1, x1 - x0, y1 - y0, 0.14, over=0.16, lift=0.09, ornaments=False)
+    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), zz + h1, x1 - x0, y1 - y0, 0.14, over=0.16, lift=0.09, ornaments=False,
+         tile=GLAZE)
     ux0, ux1, uy0, uy1 = x0 + 0.12, x1 - 0.12, y0 + 0.12, y1 - 0.08
     hall(r, ux0, ux1, uy0, uy1, zz + h1 + 0.06, h2, wall=PLASTER, brackets=True, bays=2)
     zt = zz + h1 + 0.06 + h2 + 0.18
     roof(r, ((ux0 + ux1) / 2, (uy0 + uy1) / 2), zt, ux1 - ux0, uy1 - uy0, 0.36, over=0.18,
-         ridge=(ux1 - ux0) / 2 + 0.06, lift=0.15)
+         ridge=(ux1 - ux0) / 2 + 0.06, lift=0.15, tile=GLAZE)
     for i, x in enumerate((-0.7, -0.36, -0.02)):
         if i == 1:
             box((0.26, 0.02, 0.56), (x, y0 - 0.004, zz + 0.3), mat((0.14, 0.1, 0.08)), parent=r)
@@ -1121,7 +1138,7 @@ def academy(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     # the reading pavilion at the back right, a low table of books under it
     px, py = 0.52, 0.46
     box((0.7, 0.7, 0.08), (px, py, z + 0.04), stone(STONE, 8.0), parent=r, bevel=0.01)
-    pavilion(r, px, py, z + 0.08, 0.52, 0.52, 0.66, 0.34, over=0.12, ridge=0, lift=0.13)
+    pavilion(r, px, py, z + 0.08, 0.52, 0.52, 0.66, 0.34, over=0.12, ridge=0, lift=0.13, tile=GLAZE)
     box((0.34, 0.2, 0.03), (px, py, z + 0.25), mat(LACQUER, rough=0.4), parent=r)
     slips((px - 0.06, py, z + 0.265), r, 0.3, 0.9)
     # the lesson in the open court
@@ -1130,7 +1147,7 @@ def academy(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     person((mx, my, z + 0.06), 0.0, r, robe=(0.5, 0.32, 0.18), sit=True, s=0.95)
     box((0.18, 0.1, 0.12), (mx, my - 0.2, z + 0.06), mat(LACQUER, rough=0.4), parent=r)
     slips((mx, my - 0.2, z + 0.12), r, pi / 2, 0.7)
-    for i, (x, y) in enumerate(((-0.58, -0.62), (-0.3, -0.62), (-0.02, -0.62), (-0.44, -0.86), (-0.16, -0.86))):
+    for i, (x, y) in enumerate(((-0.58, -0.6), (-0.3, -0.6), (-0.02, -0.6), (-0.44, -0.82), (-0.16, -0.82))):
         box((0.24, 0.2, 0.01), (x, y, z + 0.006), mat(player, rough=0.8) if i % 2 == 0 else mat(BAMBOO_DRY, rough=0.9),
             parent=r)
         person((x, y, z + 0.012), pi, r, robe=((0.30, 0.36, 0.55), (0.82, 0.78, 0.68), (0.45, 0.24, 0.2))[i % 3],
@@ -1356,8 +1373,8 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     for i in range(6):
         box((x1 - x0 - 0.02, 0.012, 0.012), ((x0 + x1) / 2, y0 - 0.002, zw + 0.12 + i * 0.09),
             mat((0.5, 0.36, 0.22)), parent=r)
-    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), zw + 0.66, x1 - x0, y1 - y0, 0.4, over=0.14, lift=0.14,
-         ridge=(x1 - x0) / 2 - 0.05)
+    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), zw + 0.66, x1 - x0, y1 - y0, 0.42, over=0.14, lift=0.04,
+         ridge=(x1 - x0) / 2 + 0.1, tile=SHINGLE, horns=False)
     door((-0.35, y0, zw), 0, r, w=0.3, h=0.5, studs=False, curtain=player)
     for t in (-1, 1):
         rod((-0.35 + t * 0.09, y0 - 0.42, z), (-0.35 + t * 0.09, y0 - 0.05, zw + 0.02), 0.013, "wood", r)
@@ -1373,7 +1390,8 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         cyl(0.03, 0.72, (lx1 - 0.04, y, z + 0.36), pm, parent=r, segs=8)
         cyl(0.03, 0.72, (lx0 + 0.04, y, z + 0.36), pm, parent=r, segs=8)
     e = empty("rot", ((lx0 + lx1) / 2, (ly0 + ly1) / 2, 0), pi / 2, r)
-    roof(e, (0, 0), z + 0.72, ly1 - ly0, lx1 - lx0, 0.2, over=0.06, lift=0.08, ridge=(ly1 - ly0) / 2)
+    roof(e, (0, 0), z + 0.72, ly1 - ly0, lx1 - lx0, 0.2, over=0.06, lift=0.0, ridge=(ly1 - ly0) / 2, tile=THATCH,
+         ornaments=False, thick=0.08)
     valance(r, (lx1 + 0.04, ly0, 0), (lx1 + 0.04, ly1, 0), z + 0.68, player, 0.12, rz=pi / 2)
     g.timber_stack((0.64, 0.4, z), 0, r, (4, 3, 2), 0.86, 0.06, tarp=player)
     g.stone_pile((0.62, -0.5, z), r, seed=3)
@@ -1456,7 +1474,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     for i in range(4):
         box((0.9, 0.12, 0.025), (-0.38, 0.32 + i * 0.002, z + 0.013 + i * 0.026), ("cedar", "wood")[i % 2],
             rot=(0, 0, 0.03 * i), parent=r)
-    trebuchet((0.24, -0.06, z), pi / 4, r, player, done=False).scale = (1.3, 1.3, 1.3)
+    trebuchet((0.1, -0.1, z), pi / 4, r, player, done=False).scale = (1.12, 1.12, 1.12)
     g.timber_stack((-0.72, -0.62, z), 0.0, r, (3, 2, 1), 0.5, 0.05)
     for i in range(5):
         a = i * 1.25
@@ -1486,7 +1504,7 @@ def que(parent, x, y, z, w=0.3, h=1.1, player=BLUE):
           wave=0.006, nx=3)
 
 
-def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """2 x 2. Long and low: a single-eaved gallery hall the width of the
     plot under a hip-and-gable roof, on a high rammed-earth terrace up a
     broad stair with a white balustrade; two que pillars and a petition
@@ -1495,7 +1513,8 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     pad(r, 2)
     z = 0.03
     tx0, tx1, ty0, ty1, th = -0.92, 0.92, -0.12, 0.92, 0.42
-    box((tx1 - tx0, ty1 - ty0, th), ((tx0 + tx1) / 2, (ty0 + ty1) / 2, z + th / 2), layered(), parent=r, bevel=0.01)
+    box((tx1 - tx0, ty1 - ty0, th), ((tx0 + tx1) / 2, (ty0 + ty1) / 2, z + th / 2), stone((0.88, 0.86, 0.80), 7.0),
+        parent=r, bevel=0.01)
     box((tx1 - tx0 + 0.04, ty1 - ty0 + 0.04, 0.05), ((tx0 + tx1) / 2, (ty0 + ty1) / 2, z + th - 0.02), mat(STONE),
         parent=r, bevel=0.01)
     box((tx1 - tx0 + 0.05, ty1 - ty0 + 0.05, 0.08), ((tx0 + tx1) / 2, (ty0 + ty1) / 2, z + 0.04), stone(STONE_DK, 8.0),
@@ -1516,7 +1535,15 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     x0, x1, y0, y1, h = -0.86, 0.86, 0.3, 0.84, 0.66
     hall(r, x0, x1, y0, y1, zp, h, bays=6)
     zt = zp + h + 0.18
-    roof(r, (0, (y0 + y1) / 2), zt, x1 - x0, y1 - y0, 0.3, over=0.18, ridge=(x1 - x0) / 2 + 0.08, lift=0.12)
+    # a double eave, the mark of a hall of state: a skirt roof round the
+    # gallery, a clerestory storey, a hip-and-gable roof over it
+    roof(r, (0, (y0 + y1) / 2), zt, x1 - x0, y1 - y0, 0.12, over=0.18, lift=0.1, ornaments=False)
+    cx0, cx1, cy0, cy1 = x0 + 0.24, x1 - 0.24, y0 + 0.14, y1 - 0.08
+    hall(r, cx0, cx1, cy0, cy1, zt + 0.06, 0.3, bays=4, wall=PLASTER)
+    for x in (-0.36, 0.0, 0.36):
+        lattice((x, cy0, zt + 0.22), 0, r, 0.18, 0.16)
+    zu = zt + 0.06 + 0.3 + 0.18
+    roof(r, (0, (cy0 + cy1) / 2), zu, cx1 - cx0, cy1 - cy0, 0.3, over=0.18, ridge=(cx1 - cx0) / 2 + 0.08, lift=0.14)
     door((0, y0, zp), 0, r, w=0.4, h=0.56)
     for x in (-0.6, -0.32, 0.32, 0.6):
         lattice((x, y0, zp + 0.36), 0, r, 0.2, 0.36, n=(3, 4))
@@ -1530,7 +1557,7 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         que(r, sx * 0.74, -0.7, z, 0.26, 1.0, player)
     drum((0.3, -0.82, z), r, 0.55, 0.0, player)
     streamer((-0.32, -0.88, z), 1.45, player, r, w=0.2, bh=0.6, seed=4)
-    flag((0.84, 0.0, zp), 1.1, player, r, w=0.5, fh=0.3, seed=6)
+    flag((0.84, 0.0, zp), 1.1, player, r, w=0.5, fh=0.3, seed=6, flags=flags)
     return r
 
 
@@ -1659,7 +1686,7 @@ def junk(loc, rz=0.0, parent=None, player=BLUE, L=1.3):
     return e
 
 
-def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """3 x 3, all of it over water (none modelled; open air under the deck):
     a landing stage at the back, two piers round a slip under a tiled boat
     shed with a junk in it, nets, jars, sacks, a crane, lanterns."""
@@ -1686,6 +1713,7 @@ def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     for x in (sx0 + 0.15, sx1 - 0.15):
         lantern((x, sy0 - 0.08, zd + 1.0), r, 0.9, 0.06)
     junk((-0.02, -0.68, 0.0), pi / 2 + 0.04, r, player, 1.3)
+    flag(((sx0 + sx1) / 2, sy1 - 0.12, zd + 1.62), 0.75, player, r, w=0.5, fh=0.3, seed=5, flags=flags)
     # the landing stage
     z = zd
     g.crate((-1.15, 1.1, z), 0.2, r, 0.28)
@@ -1740,7 +1768,7 @@ def balustrade(parent, p0, p1, z, h=0.16, m=None, step=0.16):
     box((d.length, 0.025, 0.025), (0, 0, h * 0.3), m, parent=e)
 
 
-def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     """5 x 5. A palace tower-hall of three roofs on a high three-tier
     terrace with white balustrades and a grand stair; before it a court with
     que pillars, bell and drum pavilions, a giant ding, lions and standards."""
@@ -1802,7 +1830,7 @@ def wonder(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         zb = zr + 0.1
     box((0.4, 0.03, 0.2), (0, u[0][2] - 0.02, zt + 0.42), mat(LACQUER), parent=r)
     box((0.32, 0.035, 0.13), (0, u[0][2] - 0.02, zt + 0.42), gold(), parent=r)
-    flag((0.0, cy + 0.1, zr + 0.62), 1.0, player, r, w=0.9, fh=0.5, seed=7)
+    flag((0.0, cy + 0.1, zr + 0.62), 1.0, player, r, w=0.9, fh=0.5, seed=7, flags=flags)
     # the court before the terrace
     ding((0, -1.72, z), r, 1.6)
     for sx in (-1, 1):
@@ -2050,24 +2078,29 @@ def render_showcase_all(out, samples=32, res=(1800, 1125)):
 
 
 # ------------------------------------------------- sets (tools/look/export_all.py)
+
+# Every building with stages places its own fire points (greek.place_fires):
+# on roofs and upper walls, never at a wall's foot.
+g.with_fires(globals(), {'house': 3, 'town_center': 4, 'temple': 3, 'barracks': 3, 'watch_tower': 2, 'academy': 3, 'archery_range': 3, 'government_centre': 3, 'market': 3, 'siege_workshop': 3, 'stable': 3, 'storehouse': 3, 'dock': 3, 'wonder': 5})
+
 _ARMS = {"arm": [{"arm": k} for k in range(8)]}
 SETS = {
-    "town_center_asian": dict(func="asian.town_center", cls="LargeBuilding", tiles=3, kwargs={}, fit=None),
+    "town_center_asian": dict(func="asian.town_center", cls="LargeBuilding", tiles=3, kwargs={"flags": False}, fit=None),
     "house_asian": dict(func="asian.house", cls="MediumBuilding", tiles=2, kwargs={"variant": 0}, fit=None),
-    "barracks_asian": dict(func="asian.barracks", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
+    "barracks_asian": dict(func="asian.barracks", cls="MediumBuilding", tiles=2, kwargs={"flags": False}, fit=None),
     "temple_asian": dict(func="asian.temple", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
-    "watch_tower_asian": dict(func="asian.watch_tower", cls="SmallBuilding", tiles=1, kwargs={}, fit=None),
+    "watch_tower_asian": dict(func="asian.watch_tower", cls="SmallBuilding", tiles=1, kwargs={"flags": False}, fit=None),
     "academy_asian": dict(func="asian.academy", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "archery_range_asian": dict(func="asian.archery_range", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
-    "government_centre_asian": dict(func="asian.government_centre", cls="MediumBuilding", tiles=2, kwargs={},
+    "government_centre_asian": dict(func="asian.government_centre", cls="MediumBuilding", tiles=2, kwargs={"flags": False},
                                     fit=None),
     "market_asian": dict(func="asian.market", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "siege_workshop_asian": dict(func="asian.siege_workshop", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "stable_asian": dict(func="asian.stable", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "storehouse_asian": dict(func="asian.storehouse", cls="MediumBuilding", tiles=2, kwargs={}, fit=None),
     "farm_asian": dict(func="asian.farm", cls="MediumBuilding", tiles=2, kwargs={}, fit=None, stages="flat"),
-    "dock_asian": dict(func="asian.dock", cls="LargeBuilding", tiles=3, kwargs={}, fit=None, stages="flat", fires=3),
-    "wonder_asian": dict(func="asian.wonder", cls="Wonder", tiles=5, kwargs={}, fit=None),
+    "dock_asian": dict(func="asian.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False}, fit=None, stages="flat", fires=3),
+    "wonder_asian": dict(func="asian.wonder", cls="Wonder", tiles=5, kwargs={"flags": False}, fit=None),
     "stone_wall_asian": dict(func="asian.stone_wall", cls="SmallBuilding", tiles=1, kwargs={}, fit=None,
                              anims=_ARMS),
     "palisade_wall_asian": dict(func="asian.palisade_wall", cls="SmallBuilding", tiles=1, kwargs={}, fit=None,

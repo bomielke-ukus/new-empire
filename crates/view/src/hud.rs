@@ -447,6 +447,18 @@ pub struct Painter<'a> {
     pub owner_row: u8,
 }
 
+/// A box, `(x, y, w, h)`.
+type Rect = (f32, f32, f32, f32);
+
+/// [`Painter::button_geometry`]'s answer.
+struct ButtonGeometry {
+    picture: Option<(KindId, u8, Rect)>,
+    tx: f32,
+    right: f32,
+    cost_right: f32,
+    kw: f32,
+}
+
 impl<'a> Painter<'a> {
     /// A painter over an atlas, drawing at the window's own scale.
     pub fn new(atlas: &'a Atlas) -> Painter<'a> {
@@ -882,15 +894,36 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// A bar standing over the world: [`Painter::bar`] set in a cream ring
+    /// with a dark edge, so it reads over a terracotta roof, a dark wood
+    /// and the grass alike (a low health bar is red, and the roofs are
+    /// too).
+    pub fn world_bar(&mut self, x: f32, y: f32, w: f32, h: f32, frac: f32, colour: skin::Rgba) {
+        self.fill(x - 2.0, y - 2.0, w + 4.0, h + 4.0, skin::BRONZE_DARK);
+        self.fill(x - 1.0, y - 1.0, w + 2.0, h + 2.0, skin::CREAM);
+        self.bar(x, y, w, h, frac, colour);
+    }
+
     /// An icon of the skin's, filed under `kind` by bucket, centred in the
     /// HUD box `(x, y, w, h)` at its own device size, in palette row
     /// `row`. Returns whether there was one.
-    pub fn icon(&mut self, kind: KindId, (x, y, w, h): (f32, f32, f32, f32), row: u8) -> bool {
+    pub fn icon(&mut self, kind: KindId, rect: (f32, f32, f32, f32), row: u8) -> bool {
+        self.icon_at(kind, 0, rect, row)
+    }
+
+    /// [`Painter::icon`] for the frame filed under `index`.
+    pub fn icon_at(
+        &mut self,
+        kind: KindId,
+        index: u8,
+        (x, y, w, h): (f32, f32, f32, f32),
+        row: u8,
+    ) -> bool {
         if !self.skin {
             return false;
         }
         let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
-        let Some(f) = self.atlas.frame_exact(kind, b, 0).copied() else {
+        let Some(f) = self.atlas.frame_exact(kind, b, index).copied() else {
             return false;
         };
         if f.w <= 1 {
@@ -901,6 +934,19 @@ impl<'a> Painter<'a> {
         let cy = ((y + h / 2.0) * s - f.h as f32 / 2.0).round();
         self.push_device(&f, (0, 0, f.w, f.h), cx, cy, f.w as f32, f.h as f32, row);
         true
+    }
+
+    /// The width, HUD px, of the icon filed under `kind` and `index` at
+    /// this scale.
+    pub fn icon_width(&self, kind: KindId, index: u8) -> Option<f32> {
+        if !self.skin {
+            return None;
+        }
+        let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
+        self.atlas
+            .frame_exact(kind, b, index)
+            .filter(|f| f.w > 1)
+            .map(|f| f.w as f32 / self.s)
     }
 
     /// Whether the skin has an icon filed under `kind` at this scale.
@@ -966,6 +1012,65 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Where the parts of a skin command button go: its picture (kind,
+    /// frame index and box) where it has one, the left edge of its words,
+    /// the right edge of the label and of the cost line, and the key
+    /// cap's width. The picture stands at the button's full height, a
+    /// figure or a building as it comes, if the words still fit beside it;
+    /// else it is the smaller picture of the queue's size, and the words,
+    /// cut as they always were, have the rest.
+    fn button_geometry(&self, b: &Button, key: &str) -> ButtonGeometry {
+        let right = b.x + b.w - 4.0;
+        let kw = if key.is_empty() {
+            0.0
+        } else {
+            self.measure(key, 1.0).max(5.0) + 6.0
+        };
+        let cost_right = if key.is_empty() {
+            right
+        } else {
+            right - kw - 3.0
+        };
+        let mut g = ButtonGeometry {
+            picture: None,
+            tx: b.x + 5.0,
+            right,
+            cost_right,
+            kw,
+        };
+        let portrait = match b.action {
+            Action::Build(k) | Action::Train(k) if b.w >= 80.0 => Some(k),
+            _ => None,
+        };
+        let Some(k) = portrait else {
+            return g;
+        };
+        let lw = self.measure(&b.label, 1.0);
+        let cw = self.measure(&b.cost, 1.0);
+        let big = self
+            .icon_width(skin::PORTRAIT_ID + k, skin::BIG)
+            .map(|w| w.max(18.0))
+            .filter(|w| {
+                let t = b.x + 3.0 + w + 4.0;
+                t + lw <= right && t + cw <= cost_right
+            });
+        if let Some(pw) = big {
+            g.picture = Some((k, skin::BIG, (b.x + 3.0, b.y + 2.0, pw, b.h - 4.0)));
+            g.tx = b.x + 3.0 + pw + 4.0;
+        } else if self.icon_width(skin::PORTRAIT_ID + k, 0).is_some() {
+            g.picture = Some((k, 0, (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0)));
+            g.tx = b.x + 30.0;
+        }
+        g
+    }
+
+    /// Whether a skin command button's label and cost are written whole.
+    pub fn button_text_fits(&self, b: &Button, key: &str) -> bool {
+        let g = self.button_geometry(b, key);
+        g.tx + self.measure(&b.label, 1.0) <= g.right + 0.01
+            && g.tx + self.measure(&b.cost, 1.0) <= g.cost_right + 0.01
+    }
+
     /// The skin's command button: a bevelled stone, the unit or building's
     /// own picture on the left where it has one and there is room, the
     /// label and cost beside it, the key on a small dark key cap.
@@ -990,27 +1095,15 @@ impl<'a> Painter<'a> {
         }
         self.boxed(b.x, b.y, b.w, b.h, style, false);
         let ink = style.ink();
-        let mut tx = b.x + 5.0;
-        let portrait = match b.action {
-            Action::Build(k) | Action::Train(k) if b.w >= 80.0 => Some(k),
-            _ => None,
-        };
-        if let Some(k) = portrait {
-            let row = self.owner_row;
-            if self.icon(
-                skin::PORTRAIT_ID + k,
-                (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0),
-                if b.enabled { row } else { 0 },
-            ) {
-                tx = b.x + 30.0;
-            }
+        let g = self.button_geometry(b, key);
+        let (tx, right, kw, cost_right) = (g.tx, g.right, g.kw, g.cost_right);
+        if let Some((k, index, rect)) = g.picture {
+            let row = if b.enabled { self.owner_row } else { 0 };
+            self.icon_at(skin::PORTRAIT_ID + k, index, rect, row);
         }
-        let right = b.x + b.w - 4.0;
         let label = self.fit(&b.label, right - tx);
         self.type_in(tx, b.y + 6.0, &label, ink, 1.0);
-        let mut cost_right = right;
         if !key.is_empty() {
-            let kw = self.measure(key, 1.0).max(5.0) + 6.0;
             let (kx, ky) = (right - kw, b.y + b.h - 13.0);
             self.boxed(kx, ky, kw, 11.0, skin::Style::Trough, false);
             let tw = self.measure(key, 1.0);
@@ -1021,7 +1114,6 @@ impl<'a> Painter<'a> {
                 skin::Ink::Cream,
                 1.0,
             );
-            cost_right = kx - 3.0;
         }
         let cost = self.fit(&b.cost, cost_right - tx);
         self.type_in(tx, b.y + b.h - 11.0, &cost, ink, 1.0);
@@ -1977,6 +2069,8 @@ struct Seg {
     res: Option<usize>,
     /// The count alone.
     value: String,
+    /// The controls hint rather than a status.
+    hint: bool,
 }
 
 /// The resource bar. Reflows rather than overlaps: at widths where the
@@ -2044,6 +2138,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
                 boxed: flash[r.index()].then_some(RED),
                 res: Some(r.index()),
                 value: pl.stockpile[r.index()].to_string(),
+                hint: false,
             });
         }
         let housed = pl.pop >= pl.pop_cap;
@@ -2053,6 +2148,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
             res: None,
             value: String::new(),
             boxed: housed.then_some(RED_DARK),
+            hint: false,
         });
         let idle = sim.idle_villagers(me).len();
         if idle > 0 {
@@ -2062,6 +2158,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
                 res: None,
                 value: String::new(),
                 boxed: Some(if idle > 3 { RED } else { GOLD_DARK }),
+                hint: false,
             });
         }
         // The side's civilization, if the match named one, and its age.
@@ -2075,6 +2172,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
             res: None,
             value: String::new(),
             boxed: None,
+            hint: false,
         });
         if farm_needs_wood(sim, me) {
             segs.push(Seg {
@@ -2083,6 +2181,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
                 res: None,
                 value: String::new(),
                 boxed: Some(RED_DARK),
+                hint: false,
             });
         }
         if hint {
@@ -2092,6 +2191,7 @@ fn bar_segments(sim: &Simulation, me: u8, hint: bool, flash: [bool; 4]) -> Vec<S
                 res: None,
                 value: String::new(),
                 boxed: Some(GOLD_DARK),
+                hint: true,
             });
         }
     }
@@ -2192,6 +2292,24 @@ fn top_bar(
 
 /// The resource bar in the skin: a parchment band with the resources'
 /// own pictures for their names, the same entries and the same reflow as
+/// How the skin writes a key on a key cap: the keys that are a speck of ink
+/// (the period, the comma, the equals sign and the minus) with their names.
+pub(crate) fn key_cap_text(key: &str) -> String {
+    match key {
+        "." => "PERIOD .",
+        "," => "COMMA ,",
+        "=" => "EQUALS =",
+        "-" => "MINUS -",
+        "/" => "SLASH /",
+        ";" => "SEMICOLON ;",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+/// The terracotta dot before an alert in the resource bar, HUD px.
+const DOT: f32 = 7.0;
+
 /// [`top_bar`]'s, measured in the skin's type.
 fn top_bar_skin(p: &mut Painter<'_>, segs: &[Seg], vw: f32, status: &str) {
     // The band's ends and top run off the window; its shadow falls on the
@@ -2224,7 +2342,13 @@ fn top_bar_skin(p: &mut Painter<'_>, segs: &[Seg], vw: f32, status: &str) {
             (Some(t), true) => p.measure(t, 1.0) + 4.0,
             _ => 0.0,
         };
-        icon + p.measure(&shown(s), scale) + sub
+        let dot = if !s.hint && s.boxed.is_some() && s.res.is_none() {
+            DOT + 4.0
+        } else {
+            0.0
+        };
+        let scale = if s.hint { 1.0 } else { scale };
+        icon + dot + p.measure(&shown(s), scale) + sub
     };
     let status_w = p.measure(status, 1.0) + 20.0;
     let measure = |p: &Painter<'_>, scale: f32, subs: bool, gap: f32| -> f32 {
@@ -2270,11 +2394,14 @@ fn top_bar_skin(p: &mut Painter<'_>, segs: &[Seg], vw: f32, status: &str) {
             y = 14.0;
             x = 10.0;
         }
-        let style = s.boxed.map(|c| match c {
-            RED => skin::Style::Flash,
-            RED_DARK => skin::Style::Warn,
-            _ => skin::Style::Gold,
-        });
+        // A chip is a thing to click, and nothing in the bar is: it is
+        // text. What wants attention (a full house, idle villagers, a
+        // farm without wood) is in rubric after a terracotta dot, the
+        // hint to press F1 is muted, and only a resource the last click
+        // fell short of takes a wash for the moment it flashes.
+        let flash = s.res.is_some() && s.boxed.is_some();
+        let alert = !flash && !s.hint && s.boxed.is_some();
+        let style = flash.then_some(skin::Style::Flash);
         if let Some(style) = style {
             let pad = if two_lines { 1.0 } else { 4.0 };
             p.boxed(
@@ -2286,8 +2413,28 @@ fn top_bar_skin(p: &mut Painter<'_>, segs: &[Seg], vw: f32, status: &str) {
                 false,
             );
         }
-        let ink = style.map_or(skin::Ink::Ink, |s| s.ink());
+        let ink = if flash {
+            skin::Ink::Ink
+        } else if alert {
+            skin::Ink::Rubric
+        } else if s.hint {
+            skin::Ink::Muted
+        } else {
+            skin::Ink::Ink
+        };
         let mut tx = x;
+        if alert {
+            let d = DOT;
+            p.boxed(
+                x,
+                y + (7.0 * scale - d) / 2.0,
+                d,
+                d,
+                skin::Style::Warn,
+                false,
+            );
+            tx += d + 4.0;
+        }
         if let (true, Some(r)) = (icons, s.res) {
             let h = if two_lines { 10.0 } else { 18.0 };
             p.icon(
@@ -2297,7 +2444,12 @@ fn top_bar_skin(p: &mut Painter<'_>, segs: &[Seg], vw: f32, status: &str) {
             );
             tx += icon_w;
         }
-        tx += p.type_in(tx, y, &shown(s), ink, scale);
+        if s.hint {
+            // Small, on the others' baseline.
+            tx += p.type_in(tx, y + 7.0 * scale - 7.0, &shown(s), ink, 1.0);
+        } else {
+            tx += p.type_in(tx, y, &shown(s), ink, scale);
+        }
         if let (Some(t), true) = (&s.sub, subs) {
             tx += 4.0 + p.type_in(tx + 4.0, y + 7.0 * scale - 7.0, t, skin::Ink::Ink, 1.0);
         }
@@ -2872,7 +3024,7 @@ impl Hud {
                     GREEN_LIGHT => skin::MALACHITE,
                     _ => skin::RED_OCHRE,
                 };
-                p.bar(sx - w / 2.0 - 1.0, sy - lift - 1.0, w + 2.0, 6.0, frac, c);
+                p.world_bar(sx - w / 2.0 - 1.0, sy - lift - 1.0, w + 2.0, 6.0, frac, c);
             } else {
                 p.rect(sx - w / 2.0 - 1.0, sy - lift - 1.0, w + 2.0, 6.0, BLACK, 0);
                 p.rect(sx - w / 2.0, sy - lift, w * frac, 4.0, colour, 0);
@@ -2969,7 +3121,27 @@ impl Hud {
         if input.help {
             let [general, orders] = controls(input.settings);
             let rows = general.len().max(orders.len());
-            let pw = 620.0_f32.min(vw - 16.0);
+            // The skin's panel is as wide as its columns want (at least the
+            // old one's 620 and a little more): the Town Center's line
+            // ("NEEDS A GOVERNMENT CENTRE") was cut short in the old face's
+            // columns, and the skin's type at a larger UI scale is wider
+            // than at 1.
+            let (key_w, pw) = if p.skinned() {
+                let widest = |f: &dyn Fn(&(String, String)) -> f32| {
+                    general
+                        .iter()
+                        .chain(orders.iter())
+                        .map(f)
+                        .fold(0.0_f32, f32::max)
+                };
+                let keys = widest(&|(k, _)| p.measure_ink(k, Ink::Gold, 1.0));
+                let what = widest(&|(_, w)| p.measure(w, 1.0));
+                let key_w = (keys.ceil() + 8.0).clamp(40.0, 96.0);
+                let col = key_w + what.ceil() + 10.0;
+                (key_w, (2.0 * col + 24.0).max(660.0).min(vw - 16.0))
+            } else {
+                (66.0, 620.0_f32.min(vw - 16.0))
+            };
             let line = 11.0;
             let ph = 40.0 + rows as f32 * line + 22.0;
             let world_h = vh - TOP_BAR - BOTTOM_PANEL;
@@ -2993,12 +3165,17 @@ impl Hud {
                 2.0,
             );
             let col_w = (pw - 24.0) / 2.0;
-            let key_w = 66.0;
             for (c, column) in [general, orders].iter().enumerate() {
                 let cx = x + 12.0 + c as f32 * col_w;
                 for (i, (key, what)) in column.iter().enumerate() {
                     let ly = y + 38.0 + i as f32 * line;
-                    let key = p.fit(key, key_w - 6.0);
+                    let key = if p.skinned() && matches!(key.as_str(), "." | ",") {
+                        // A lone period or comma is a speck: its name.
+                        if key == "." { "PERIOD" } else { "COMMA" }.to_string()
+                    } else {
+                        key.clone()
+                    };
+                    let key = p.fit(&key, key_w - 6.0);
                     let what = p.fit(what, col_w - key_w - 6.0);
                     p.text_in(cx, ly, &key, Ink::Gold, 1.0);
                     p.text(cx + key_w, ly, &what, false, 1.0);

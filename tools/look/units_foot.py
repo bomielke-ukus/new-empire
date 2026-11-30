@@ -181,6 +181,7 @@ class Clubman(Soldier):
 
 class Axeman(Soldier):
     speed = 1.1
+    flat_tools = 1.0             # the axe head's face to the camera in every facing
 
     def __init__(self):
         super().__init__()
@@ -206,9 +207,11 @@ class Axeman(Soldier):
                    caps=False)
         draw_head(b, r, skin, mat("hair_brown", rough=0.9), "short", beard=True)
         with b.at(head_frame(r), True):           # a pointed fur cap
-            b.loft([(-0.01, 0, 0.02, .128, .124), (-0.015, 0, 0.07, .124, .12),
-                    (-0.03, 0, 0.14, .08, .075), (-0.05, 0, 0.21, .02, .02)], fur, n=12)
-            b.loft([(-0.01, 0, 0.0, .135, .131), (-0.01, 0, 0.04, .135, .131)], dark, n=12)
+            # tall and leaning back, so it reads in a crowd at zoom 1
+            b.loft([(-0.01, 0, 0.02, .132, .128), (-0.015, 0, 0.08, .128, .124),
+                    (-0.04, 0, 0.17, .085, .08), (-0.075, 0, 0.26, .035, .035),
+                    (-0.10, 0, 0.31, .012, .012)], fur, n=12)
+            b.loft([(-0.01, 0, -0.005, .14, .136), (-0.01, 0, 0.045, .14, .136)], cloth, n=12)
 
     def base(self):
         # the axe held upright at the right side, its head by the shoulder
@@ -233,6 +236,7 @@ class Axeman(Soldier):
 
 class Swordsman(Soldier):
     speed = 1.1
+    flat_tools = 1.0
 
     def __init__(self):
         super().__init__()
@@ -267,7 +271,7 @@ class Swordsman(Soldier):
     def base(self):
         # the sword held up before the right shoulder
         return anim.pose(FLx=0.06, FLy=0.03, FRx=-0.05, FRy=0.03, Lf=8, La=14, Le=20,
-                         Rf=30, Ra=18, Re=70, **aim(0.35, -0.20, 0.91))
+                         Rf=30, Ra=24, Re=70, **aim(0.12, -0.42, 0.90))
 
     def pose_attack(self, t):
         st = anim.pose(self.base(), FLx=0.16, FLy=0.03, FRx=-0.12, FRy=0.05, drop=0.03,
@@ -282,7 +286,7 @@ class Swordsman(Soldier):
 
 # -------------------------------------------------------------- legionary
 
-def scutum(b, c, n, player, w=0.17, h=0.29, bow=0.26):
+def scutum(b, c, n, player, w=0.19, h=0.32, bow=0.26):
     """The legionary's curved rectangular shield centred at c facing n: the
     player colour's face, a gold rim, boss and bars."""
     F = T(V(c)) @ _frame(n, (0, 0, 1))
@@ -410,7 +414,7 @@ class Legionary(Soldier):
 
 # --------------------------------------------------------------- spearman
 
-def hide_shield(b, c, n, player, rx=0.19, ry=0.29):
+def hide_shield(b, c, n, player, rx=0.21, ry=0.32):
     """An oval hide-and-wicker shield: a hide rim, a player-colour field,
     a wooden boss."""
     F = T(V(c)) @ _frame(n, (0, 0, 1))
@@ -490,7 +494,7 @@ class Spearman(Soldier):
 
 # ----------------------------------------------------------------- bowman
 
-def big_bow(b, grip, aim_d, nock=None, h=0.42, arrow=True):
+def big_bow(b, grip, aim_d, nock=None, h=0.46, arrow=True):
     """figures._bow drawn thick enough to read at game size: a recurved
     self bow, dark wood with pale tips, its string and (nocked) arrow."""
     aim_d = V(aim_d).normalized()
@@ -529,6 +533,14 @@ def big_bow(b, grip, aim_d, nock=None, h=0.42, arrow=True):
 class Bowman(Soldier):
     speed = 1.0
     walk_arms = (24, "R")
+    # A bow drawn straight at the camera (or away from it) is edge-on, a
+    # stick: drawing, the archer is turned this far off the facing's axis
+    # so the bow's curve, the string and the draw read (units.md, "Facing
+    # the camera"); the arrow still flies from the view's own point.
+    DRAW_YAW = {"S": 38.0, "SW": -30.0, "NW": 12.0, "N": 30.0}
+
+    def facing_yaw(self, name, facing):
+        return self.DRAW_YAW.get(facing, 0.0) if name == "attack" else 0.0
 
     def gear(self, name):
         return None, False
@@ -628,7 +640,7 @@ class Slinger(Soldier):
         draw_head(b, r, skin, mat("hair_black", rough=0.9), "long", beard=True)
         with b.at(head_frame(r), True):           # a wide-brimmed straw hat
             straw = mat((0.86, 0.72, 0.42), rough=0.85)
-            b.loft([(-0.01, 0, 0.03, .22, .22), (-0.01, 0, 0.055, .21, .21)], straw, n=16)
+            b.loft([(-0.01, 0, 0.03, .25, .25), (-0.01, 0, 0.055, .24, .24)], straw, n=16)
             b.loft([(-0.01, 0, 0.05, .14, .14), (-0.01, 0, 0.13, .11, .11),
                     (-0.01, 0, 0.16, .05, .05)], straw, n=12)
             b.loft([(-0.01, 0, 0.055, .142, .142), (-0.01, 0, 0.095, .132, .132)], cloth,

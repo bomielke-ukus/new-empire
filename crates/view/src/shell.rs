@@ -514,6 +514,33 @@ impl<'a> Sheet<'a> {
         }
     }
 
+    /// The backdrop of a screen that is one panel (setup, load, settings,
+    /// the editor's front door): flat as `backdrop` is, but with the new
+    /// look and a world behind it the world is dimmed and darkened
+    /// towards the window's edge, so the panel reads and the screen is
+    /// still in the game's own world.
+    pub(crate) fn backdrop_dim(&mut self) {
+        if !(self.world_behind && self.p.skinned()) {
+            self.backdrop();
+            return;
+        }
+        let (w, h) = (self.vw, self.vh);
+        self.p.fill(0.0, 0.0, w, h, crate::skin::DIM);
+        // Nested bands, each a step darker than the one outside it.
+        let step = (w.min(h) * 0.045).round().max(8.0);
+        for k in 0..10 {
+            let d = step * (k + 1) as f32;
+            if d * 2.0 >= h.min(w) {
+                break;
+            }
+            let v = crate::skin::VIGNETTE;
+            self.p.fill(0.0, 0.0, w, d, v);
+            self.p.fill(0.0, h - d, w, d, v);
+            self.p.fill(0.0, d, d, h - 2.0 * d, v);
+            self.p.fill(w - d, d, d, h - 2.0 * d, v);
+        }
+    }
+
     /// The framed panel the HUD's overlays use.
     pub(crate) fn panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
         if self.p.skinned() {
@@ -773,7 +800,7 @@ const PREVIEW_W: f32 = 220.0;
 /// `error` is what the engine's check refused, if anything.
 pub fn setup(atlas: &Atlas, input: &ShellInput, setup: &Setup, error: Option<&str>) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let rows = 3 + setup.opponents.len() + 2;
     let pw = SETUP_W.min(s.vw - 16.0);
     let with_preview = pw >= PREVIEW_MIN_W;
@@ -1121,7 +1148,7 @@ pub fn settings_screen(
     error: Option<&str>,
 ) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let rows = 4 + Control::ALL.len();
     // Wide enough for the audio column beside the keys.
     let pw = 800.0_f32.min(s.vw - 16.0);
@@ -1177,7 +1204,31 @@ pub fn settings_screen(
                 "",
             );
         }
-        s.centred(value_x + shift + value_w / 2.0, ty, value, Ink::Gold, 1.0);
+        if s.p.skinned() && matches!(plus.0, ShellAction::Rebind(_)) && plus.2 {
+            // A key is drawn as a key cap, with a name for the ones that
+            // are only a speck of ink: the period, the comma.
+            let text = crate::hud::key_cap_text(value);
+            let w = (s.p.measure_in(&text, crate::skin::Ink::Cream, 1.0) + 12.0).max(22.0);
+            let cx = value_x + shift + value_w / 2.0;
+            s.p.boxed(
+                (cx - w / 2.0).round(),
+                ry + (ROW_H - 13.0) / 2.0,
+                w.round(),
+                13.0,
+                crate::skin::Style::Trough,
+                false,
+            );
+            let tw = s.p.measure_in(&text, crate::skin::Ink::Cream, 1.0);
+            s.p.type_in(
+                (cx - tw / 2.0).round(),
+                ty,
+                &text,
+                crate::skin::Ink::Cream,
+                1.0,
+            );
+        } else {
+            s.centred(value_x + shift + value_w / 2.0, ty, value, Ink::Gold, 1.0);
+        }
         let (pw_, label_) = if plus.1.len() > 1 {
             (70.0, plus.1)
         } else {
@@ -1399,7 +1450,7 @@ pub fn load_screen(
     watch: bool,
 ) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let shown = rows.len().clamp(1, LOAD_ROWS);
     let (row_h, gap) = (24.0, 4.0);
     let pw = 640.0_f32.min(s.vw - 16.0);

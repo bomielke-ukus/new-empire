@@ -467,6 +467,13 @@ class Beast(units.Figure):
     animations = ANIMS
     cls = "Mounted"
     size = 1.0                  # the whole figure scaled (its gait corrected for it)
+    # A long beast seen head-on (S) or tail-on (N) is a narrow column with
+    # its rider on top: those two facings are turned this many degrees off
+    # their axis so the flank shows (units.md, "Facing the camera").
+    head_on_yaw = 0.0
+
+    def facing_yaw(self, name, facing):
+        return {"S": self.head_on_yaw, "N": -self.head_on_yaw}.get(facing, 0.0)
 
     def build(self, name, i, player, parent=None):
         n, loops = next((n, lp) for a, n, _, lp, _ in self.animations if a == name)
@@ -475,8 +482,18 @@ class Beast(units.Figure):
         root = lib.empty("unit", (0, 0, sink), 0.0, parent)
         root.scale = (self.size,) * 3
         b = B("unit")
+        self.shadow = None
         self.draw(b, name, t, player)
         b.finish(root)
+        if self.shadow is not None:
+            # a soft spot under the body, darker than the light's contact
+            # shadow, which a slender beast high on thin legs hardly casts
+            # (it looked pasted on the grass)
+            import units_naval
+            (x, y), rx, ry, rot, a = self.shadow
+            sh = units_naval.Sheet()
+            sh.blob((x, y), rx, ry, a, n=14, rot=rot, soft=0.75)
+            sh.obj("unit_contact", units_naval.shadow_mat(), 0.004, root)
         return root
 
 
@@ -517,6 +534,7 @@ class Horseman(Beast):
     cls = "Mounted"
     speed = 2.0
     size = 1.12                 # a rider stands out over the foot soldiers
+    head_on_yaw = 26.0
     horse = HORSE
     coat, dark, sock = "cedar", "hair_black", None
     weapon_kind = None
@@ -637,7 +655,8 @@ class Horseman(Beast):
 
 class Scout(Horseman):
     """Light and fast: a small pale horse with no armour, the rider in a
-    tunic and broad straw hat, cloak streaming, a short spear."""
+    tunic, bare-headed with a player headband, cloak streaming, a short
+    spear."""
 
     speed = 1.6
     horse = HORSE.scaled(0.9)
@@ -673,13 +692,19 @@ class Scout(Horseman):
         units.draw_torso(b, r, [cloth] * 4, 1.0)
         with b.at(r.P, True):
             b.loft([(0, 0, 0.065, .088, .12), (0, 0, 0.105, .086, .117)], leather, n=12, caps=False)
-        units.draw_head(b, r, skin, mat("hair_brown", rough=0.9), "short", beard=False)
+        # bare-headed, long dark hair tied back with a broad player headband
+        # whose tails stream behind (the straw hat is the slinger's)
+        hair = mat("hair_black", rough=0.9)
+        units.draw_head(b, r, skin, hair, "long", beard=False)
         k = r.bd.head_r / 0.115
-        with b.at(r.H @ S(k, k, k), True):     # the petasos: a broad sun hat
-            hm = mat("straw", rough=0.9)
-            b.seg((-0.01, 0, 0.065), (-0.01, 0, 0.085), 0.22, 0.19, hm, n=14)
-            b.ball((-0.01, 0, 0.09), 0.11, hm, scale=(1, 1, 0.75), n=10)
-            b.seg((-0.01, 0, 0.088), (-0.01, 0, 0.11), 0.108, 0.104, cloth, n=12)
+        with b.at(r.H @ S(k, k, k), True):
+            b.ball((-0.035, 0, 0.05), 0.118, hair, scale=(1.0, 1.0, 0.95), n=10)
+            b.loft([(-0.012, 0, 0.035, .131, .129), (-0.014, 0, 0.085, .126, .124)], cloth, n=12,
+                   caps=False)
+            fly = 0.10 if name in ("walk", "attack") else 0.02
+            for s_, dz in ((1, 0.0), (-1, -0.03)):
+                b.seg((-0.12, s_ * 0.02, 0.06), (-0.24 - fly, s_ * 0.05, 0.02 + dz - fly * 0.5),
+                      0.026, 0.020, cloth, n=5, sy=0.4, hint=(0, 0, 1))
         fly = 0.9 if name in ("walk", "attack") else 0.15
         if name not in ("death", "decay"):
             cloak(b, r, pm(player, 0.82), fly=fly, length=0.40, width=0.30)
@@ -933,6 +958,7 @@ class Gazelle(Beast):
     speed = 1.4
     size = 1.2
     sp = GAZELLE
+    head_on_yaw = 34.0          # grazing head-on it was a sliver
     mask_always = True          # no player colour, but the view wants a mask of every unit
 
     def quad(self, name, t):
@@ -999,6 +1025,11 @@ class Gazelle(Beast):
                        h0 + upv * 0.21 - hd * 0.02 + V((0, s * 0.03, 0))]
                 b.chain(pts, 0.014, 0.004, dark, n=5)
         draw_tail(b, qr, dark, r=(0.012, 0.016), length=0.12, hair=False)
+        c = qr.Bf.translation
+        ax = qr.Bf.to_3x3() @ V((1, 0, 0))
+        lying = name in ("death", "decay") and t > 0.5
+        self.shadow = ((c.x, c.y), 0.40 if not lying else 0.36, 0.17 if not lying else 0.22,
+                       math.atan2(ax.y, ax.x), 0.50)
 
 
 # ---------------------------------------------------------------- elephant
@@ -1233,6 +1264,7 @@ class ChariotArcher(Beast):
     turn with the ground: five spokes' turn a cycle."""
 
     cls = "Heavy"
+    head_on_yaw = 14.0
     speed = 1.7
     sp = CHARIOT_HORSE
     WR = 1.7 * PERIOD * 6 / (2 * math.pi * 5)      # wheel radius: 5/6 turn a cycle
@@ -1836,8 +1868,7 @@ def preview(name, out, only=None, facings=None, samples=10, scale=1):
         for f in (facings or unitexport.FACING_ORDER):
             row = []
             for i in range(n):
-                stage.place(fig, a, i)
-                stage.turn(export.FACINGS[f])
+                stage.pose(fig, a, i, f)
                 stage.border(frame, anchor)
                 beauty, mask = stage.render("p")
                 row.append(export.finish(beauty, mask))
