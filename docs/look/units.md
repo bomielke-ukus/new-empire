@@ -125,9 +125,10 @@ Readability at game size first: a unit is 40 to 50 px tall at zoom 1.
   `tflat`, `units.flat_to`; not a dropped tool, which lies flat): the
   axeman's, the swordsman's and the villager's. A figure can be turned off
   a facing's axis (`Figure.facing_yaw`): riders and the chariot 26 and 14
-  degrees in S and N so the horse's flank shows, the gazelle 34, the
-  bowman while it draws (so the bow is never aimed straight at the
-  camera). A figure posed per facing (`Figure.facing`, `facing_key`) is
+  degrees in S and N so the horse's flank shows, the gazelle 34 (walking
+  only 10, 6 and 12: a body turned off the way it goes slides its planted
+  hooves sideways), the bowman while it draws (so the bow is never aimed
+  straight at the camera). A figure posed per facing (`Figure.facing`, `facing_key`) is
   rebuilt for each facing by the exporter (`unitexport.Stage.pose`); a
   ship braces its square sails toward the camera (`Ship.braced`), so a
   ship seen broadside (W, E) does not carry its sail edge-on.

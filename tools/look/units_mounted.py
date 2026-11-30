@@ -469,11 +469,15 @@ class Beast(units.Figure):
     size = 1.0                  # the whole figure scaled (its gait corrected for it)
     # A long beast seen head-on (S) or tail-on (N) is a narrow column with
     # its rider on top: those two facings are turned this many degrees off
-    # their axis so the flank shows (units.md, "Facing the camera").
+    # their axis so the flank shows (units.md, "Facing the camera"). Less
+    # while it walks: its planted hooves move back along its body, so a
+    # body turned off the way it goes slides them sideways.
     head_on_yaw = 0.0
+    head_on_walk_yaw = 0.0
 
     def facing_yaw(self, name, facing):
-        return {"S": self.head_on_yaw, "N": -self.head_on_yaw}.get(facing, 0.0)
+        y = self.head_on_walk_yaw if name == "walk" else self.head_on_yaw
+        return {"S": y, "N": -y}.get(facing, 0.0)
 
     def build(self, name, i, player, parent=None):
         n, loops = next((n, lp) for a, n, _, lp, _ in self.animations if a == name)
@@ -535,6 +539,7 @@ class Horseman(Beast):
     speed = 2.0
     size = 1.12                 # a rider stands out over the foot soldiers
     head_on_yaw = 26.0
+    head_on_walk_yaw = 10.0
     horse = HORSE
     coat, dark, sock = "cedar", "hair_black", None
     weapon_kind = None
@@ -959,6 +964,7 @@ class Gazelle(Beast):
     size = 1.2
     sp = GAZELLE
     head_on_yaw = 34.0          # grazing head-on it was a sliver
+    head_on_walk_yaw = 12.0
     mask_always = True          # no player colour, but the view wants a mask of every unit
 
     def quad(self, name, t):
@@ -1265,6 +1271,7 @@ class ChariotArcher(Beast):
 
     cls = "Heavy"
     head_on_yaw = 14.0
+    head_on_walk_yaw = 6.0
     speed = 1.7
     sp = CHARIOT_HORSE
     WR = 1.7 * PERIOD * 6 / (2 * math.pi * 5)      # wheel radius: 5/6 turn a cycle
