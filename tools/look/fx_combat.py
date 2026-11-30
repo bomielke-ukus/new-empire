@@ -11,6 +11,9 @@ the game picks as it needs.
                 last
     fx_dust     a puff of dust thrown up: a kill, a hammer, hooves; 6
                 frames swelling and thinning to nothing
+    fx_splash   a stone or a hull into water: a white-blue column of spray and
+                droplets rising and falling over an expanding foam ring; 6
+                frames like fx_dust, which it replaces over water
     fx_birds    a few birds far above, wings beating, a 6-frame loop; the
                 game flies them across the map (no shadow: they are high)
 
@@ -171,6 +174,60 @@ def dust(frame=0):
 
 
 @_no_ground
+def splash(frame=0):
+    """A splash on the water: a column of white-blue spray that shoots up
+    and sinks back, droplets thrown out on arcs (up, then falling), and a
+    foam ring on the surface widening and thinning to nothing. Same frame
+    count and timing as the dust it replaces over water."""
+    r = lib.empty("fx_splash")
+    t = (frame + 0.5) / DUST_FRAMES
+    fade = min(1.0, t * 5.0) * (1.0 - t) ** 1.1
+    # the column: balls stacked up the axis, the head rising fast and falling
+    height = 0.50 * math.sin(math.pi * min(1.0, t * 1.15)) ** 0.8
+    for k in range(6):
+        rnd = random.Random(90 + k)
+        f = k / 5.0
+        z = 0.03 + height * f
+        wob = rnd.uniform(-0.03, 0.03)
+        alpha = 0.85 * fade * (1.0 - 0.35 * f)
+        if alpha < 0.02:
+            continue
+        m = _disc_material("splash_col", (0.97, 0.99, 1.0), (0.62, 0.78, 0.92), alpha, True,
+                           0.3, 40 + k)
+        disc(RIGHT * wob + Vector((0, 0, z)), (0.11 - 0.05 * f) * (0.6 + 0.6 * t ** 0.5), m, r,
+             rnd.uniform(0.9, 1.2), toward=0.02 * k, name="fx_spray")
+    # droplets on arcs, each landing at its own time
+    for k in range(9):
+        rnd = random.Random(120 + k)
+        a = 2 * math.pi * (k + rnd.uniform(-0.25, 0.25)) / 9
+        v = rnd.uniform(0.8, 1.3)
+        out = 0.06 + 0.20 * t * v
+        z = max(0.0, 0.03 + 1.05 * v * t * (1.0 - 0.95 * t) * 0.9)
+        pos = RIGHT * math.cos(a) * out + UP * math.sin(a) * out * 0.35 + Vector((0, 0, z))
+        alpha = 0.95 * min(1.0, t * 6.0) * (1.0 - t ** 2.5)
+        if alpha < 0.03:
+            continue
+        m = _disc_material("splash_drop", (1.0, 1.0, 1.0), (0.70, 0.84, 0.96), alpha, False,
+                           0.1, 60 + k, soft=0.5)
+        disc(pos, 0.032 + 0.015 * rnd.random(), m, r, toward=0.05, name="fx_drop")
+    # the foam ring on the surface, flattened to the ground plane
+    n = 12
+    for k in range(n):
+        rnd = random.Random(150 + k)
+        a = 2 * math.pi * (k + rnd.uniform(-0.2, 0.2)) / n
+        dist = 0.05 + 0.34 * t ** 0.6
+        pos = (RIGHT * math.cos(a) * dist + UP * math.sin(a) * dist * 0.5
+               + Vector((0, 0, 0.01)))
+        alpha = 0.8 * min(1.0, t * 5.0) * (1.0 - t) ** 1.2
+        if alpha < 0.02:
+            continue
+        m = _disc_material("splash_foam", (0.96, 0.99, 1.0), (0.72, 0.86, 0.95), alpha, False,
+                           0.35, 80 + k, soft=0.8)
+        disc(pos, 0.07 + 0.05 * t, m, r, 0.55, toward=-0.05, name="fx_foam")
+    return r
+
+
+@_no_ground
 def birds(frame=0):
     """Five birds in a loose V, wings beating out of step a little, seen
     from below as they are high overhead: pale bellies and wing linings,
@@ -230,5 +287,6 @@ SETS = {
     "fx_stone": _set("fx_combat.stone", STONE_FRAMES, STONE_MS, True),
     "fx_spark": _set("fx_combat.spark", SPARK_FRAMES, SPARK_MS, False),
     "fx_dust": _set("fx_combat.dust", DUST_FRAMES, DUST_MS, False),
+    "fx_splash": _set("fx_combat.splash", DUST_FRAMES, DUST_MS, False),
     "fx_birds": _set("fx_combat.birds", BIRD_FRAMES, BIRD_MS, True),
 }

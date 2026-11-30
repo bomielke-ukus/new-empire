@@ -104,6 +104,14 @@ filed under `sprites::FX_COMBAT` and drawn by number
 - `fx_dust`: the puff of a kill, a hammer (smaller) and a building's fall
   (a ring of them, larger), in place of the squares; and **hoof dust**
   behind mounted units on the move, a puff every 0.56 s.
+- `fx_splash`: the same puff over **water**, shallow or deep (chosen by
+  the terrain under the puff, `feedback::puff_fx`): a white-blue column of
+  spray and droplets rising and falling over a widening foam ring, 6
+  frames of 70 ms like `fx_dust`. A stone that lands in the sea, a ship
+  that is sunk and a dock that falls (or is hammered) throw it instead of
+  the dust, which on water read as a beige cloud; a stone is one splash, a
+  larger building a ring of them. Hoof dust stays dust (cavalry never
+  stands on water). With no splash set loaded the dust stands in.
 - `fx_birds`: a small flock crossing now and then, one flock per 48 x 48
   tiles, 40 seconds of every 128, placed from the map's seed and the
   clock; drawn only where the ground under it and under where it shows on

@@ -69,7 +69,14 @@ pub const FX_SETS: [&str; 5] = [
 /// `FX_COMBAT_SETS[i]` is filed under `FX_COMBAT + i`. Pictures only.
 pub const FX_COMBAT: KindId = 63_720;
 /// The combat effects' sets, by [`CombatFx`].
-pub const FX_COMBAT_SETS: [&str; 5] = ["fx_arrow", "fx_stone", "fx_spark", "fx_dust", "fx_birds"];
+pub const FX_COMBAT_SETS: [&str; 6] = [
+    "fx_arrow",
+    "fx_stone",
+    "fx_spark",
+    "fx_dust",
+    "fx_birds",
+    "fx_splash",
+];
 
 /// A combat effect or a touch of life, drawn from its colour set's frames
 /// by number.
@@ -85,6 +92,9 @@ pub enum CombatFx {
     Dust = 3,
     /// A few birds far above.
     Birds = 4,
+    /// A splash on water: what a stone or a fall throws up there in place
+    /// of the dust.
+    Splash = 5,
 }
 
 /// An effect drawn at an attachment point: a looping colour set of its own.
