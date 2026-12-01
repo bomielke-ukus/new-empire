@@ -16,6 +16,9 @@
 @group(2) @binding(2) var ground: texture_2d_array<f32>;
 // Linear, mipmapped, repeating.
 @group(2) @binding(3) var samp: sampler;
+// Per tile corner, its height in levels and its slope shade as a byte
+// (`view::terrain::Relief`), for the backdrop past the map's edge.
+@group(2) @binding(4) var relief: texture_2d<u32>;
 
 // `view::ground`'s constants.
 const TEX_PER_TILE: f32 = 128.0;
@@ -89,18 +92,18 @@ fn type_at(i: vec2<i32>) -> u32 {
 }
 
 // `view::ground::blend_at(..).water()`: the bilinear weight of the water
-// among the four tile centres around `p` (already pushed).
-fn water_at(p: vec2<f32>) -> f32 {
+// among the four tile centres around `p` (already pushed), for points
+// whose four tiles lie in the 3 x 3 from `base`, their water read once
+// into `tiles` (row-major) by the caller.
+fn water_in(p: vec2<f32>, base: vec2<i32>, tiles: array<f32, 9>) -> f32 {
+    var flags = tiles;
     let q = p - 0.5;
     let q0 = floor(q);
     let f = q - q0;
-    let i0 = vec2<i32>(q0);
-    var w = 0.0;
-    if (is_water(type_at(i0))) { w += (1.0 - f.x) * (1.0 - f.y); }
-    if (is_water(type_at(i0 + vec2<i32>(1, 0)))) { w += f.x * (1.0 - f.y); }
-    if (is_water(type_at(i0 + vec2<i32>(0, 1)))) { w += (1.0 - f.x) * f.y; }
-    if (is_water(type_at(i0 + vec2<i32>(1, 1)))) { w += f.x * f.y; }
-    return w;
+    let o = vec2<i32>(q0) - base;
+    let i = o.y * 3 + o.x;
+    return flags[i] * (1.0 - f.x) * (1.0 - f.y) + flags[i + 1] * f.x * (1.0 - f.y)
+        + flags[i + 3] * (1.0 - f.x) * f.y + flags[i + 4] * f.x * f.y;
 }
 
 // `view::ground::Ground::colour_deep`: the ground's colour at world `w`,
@@ -142,11 +145,19 @@ fn ground_colour(w: vec2<f32>, lod: f32) -> vec4<f32> {
     // Each type's texture at the pixel's own position; the water twice,
     // drifting, averaged.
     let uv = w * (TEX_PER_TILE / TEX_SIZE);
-    // `Ground::tint`: the land's broad tint, over tens of tiles.
-    let m = (noise_at(w * (NOISE_PER_TILE * TINT_SCALE_A) + vec2<f32>(7.0, 211.0)) * 0.6
-        + noise_at(w * (NOISE_PER_TILE * TINT_SCALE_B) + vec2<f32>(151.0, 37.0)) * 0.4 - 0.5) * 2.0;
-    let l = 1.0 + m * TINT_DEPTH;
-    let tint = vec3<f32>(l + m * 0.02, l, l - m * 0.03);
+    // `Ground::tint`: the land's broad tint, over tens of tiles; read only
+    // where there is land in the blend.
+    var land = false;
+    for (var i = 0; i < 4; i++) {
+        land = land || (wt[i] > 0.0 && !is_water(t[i]));
+    }
+    var tint = vec3<f32>(1.0);
+    if (land) {
+        let m = (noise_at(w * (NOISE_PER_TILE * TINT_SCALE_A) + vec2<f32>(7.0, 211.0)) * 0.6
+            + noise_at(w * (NOISE_PER_TILE * TINT_SCALE_B) + vec2<f32>(151.0, 37.0)) * 0.4 - 0.5) * 2.0;
+        let l = 1.0 + m * TINT_DEPTH;
+        tint = vec3<f32>(l + m * 0.02, l, l - m * 0.03);
+    }
     var col = vec3<f32>(0.0);
     var water = 0.0;
     var deep = 0.0;
@@ -181,8 +192,19 @@ fn ground_colour(w: vec2<f32>, lod: f32) -> vec4<f32> {
         let sy = noise_at(vec2<f32>(w.y * ss + 77.0, w.x * ss + 29.0)) - 0.5;
         let fp = w + wob + vec2<f32>(sx, sy) * (2.0 * FOAM_SWAY);
         let d = FOAM_BLUR;
-        let calm = (water_at(fp + vec2<f32>(-d, -d)) + water_at(fp + vec2<f32>(d, -d))
-            + water_at(fp + vec2<f32>(-d, d)) + water_at(fp + vec2<f32>(d, d))) * 0.25;
+        // The four points' tiles all lie in the 3 x 3 from the first's:
+        // their water read once (9 loads, not 16).
+        let base = vec2<i32>(floor(fp + vec2<f32>(-d, -d) - 0.5));
+        var tiles: array<f32, 9>;
+        for (var j = 0; j < 3; j++) {
+            for (var i = 0; i < 3; i++) {
+                tiles[j * 3 + i] = select(0.0, 1.0, is_water(type_at(base + vec2<i32>(i, j))));
+            }
+        }
+        let calm = (water_in(fp + vec2<f32>(-d, -d), base, tiles)
+            + water_in(fp + vec2<f32>(d, -d), base, tiles)
+            + water_in(fp + vec2<f32>(-d, d), base, tiles)
+            + water_in(fp + vec2<f32>(d, d), base, tiles)) * 0.25;
         let shift = BREATH_DEPTH * sin(time * TAU / BREATH);
         var body = smoothstep(0.44 - shift, 0.52 - shift, calm)
             * (1.0 - smoothstep(0.70 - shift, 1.00 - shift, calm));
@@ -208,6 +230,7 @@ const HAZE_DARK: vec3<f32> = vec3<f32>(0.17, 0.19, 0.26);
 const HAZE_LIGHT: vec3<f32> = vec3<f32>(0.25, 0.25, 0.29);
 const HAZE_SCALE_A: f32 = 0.4;
 const HAZE_SCALE_B: f32 = 1.3;
+const HAZE_CALM: f32 = 0.4;
 const FEATHER: f32 = 0.4;
 const FEATHER_SCALE_A: f32 = 2.5;
 const FEATHER_SCALE_B: f32 = 7.0;
@@ -215,7 +238,7 @@ const KNOWN_RAMP: f32 = 0.5;
 const CLOUD_SCALE_A: f32 = 0.25;
 const CLOUD_SCALE_B: f32 = 0.2;
 const CLOUD_DRIFT: f32 = 0.5;
-const CLOUD_DEPTH: f32 = 0.15;
+const CLOUD_DEPTH: f32 = 0.17;
 const CLOUD_LO: f32 = 0.54;
 const CLOUD_HI: f32 = 0.68;
 const GLINT_SCALE_A: f32 = 13.7;
@@ -224,13 +247,19 @@ const GLINT_DRIFT: vec2<f32> = vec2<f32>(2.0, -1.5);
 const GLINT_MAX: f32 = 0.55;
 const EDGE_FADE: f32 = 1.6;
 
-// `atmosphere::haze`.
+// `atmosphere::haze`, its mottle's contrast `atmosphere::haze_contrast`
+// at the camera's zoom level.
 fn haze(w: vec2<f32>) -> vec3<f32> {
     let a = HAZE_SCALE_A * NOISE_PER_TILE;
     let b = HAZE_SCALE_B * NOISE_PER_TILE;
     let n = noise_at(vec2<f32>(w.x * a + 59.0, w.y * a + 173.0)) * 0.7
         + noise_at(vec2<f32>(w.y * b + 211.0, w.x * b + 7.0)) * 0.3;
-    return mix(HAZE_DARK, HAZE_LIGHT, smoothstep(0.3, 0.7, n));
+    let contrast = clamp(HAZE_CALM + (1.0 - HAZE_CALM) * (cam.c1.z - 0.5) * 2.0, HAZE_CALM, 1.0);
+    var t = smoothstep(0.3, 0.7, n);
+    if (contrast < 1.0) {
+        t = 0.5 + (t - 0.5) * contrast;
+    }
+    return mix(HAZE_DARK, HAZE_LIGHT, t);
 }
 
 // `atmosphere::feather`.
@@ -273,8 +302,10 @@ fn glint(w: vec2<f32>, deep: f32) -> f32 {
     if (deep <= 0.0) {
         return 0.0;
     }
-    let a = GLINT_SCALE_A * NOISE_PER_TILE;
-    let b = GLINT_SCALE_B * NOISE_PER_TILE;
+    // `atmosphere::glint_scale`: finer zoomed in, so a glint stays small.
+    let fine = max(cam.c1.z, 1.0);
+    let a = GLINT_SCALE_A * NOISE_PER_TILE * fine;
+    let b = GLINT_SCALE_B * NOISE_PER_TILE * fine;
     let time = cam.c0.w;
     let f = noise_at(vec2<f32>(w.x * a + GLINT_DRIFT.x * time + 3.0, w.y * a + GLINT_DRIFT.y * time + 89.0));
     let g = noise_at(vec2<f32>(w.y * b - GLINT_DRIFT.y * time + 151.0, w.x * b + GLINT_DRIFT.x * time + 47.0));
@@ -348,19 +379,59 @@ fn fog_bilinear(p: vec2<f32>) -> f32 {
     return top + (bottom - top) * f.y;
 }
 
+// `view::terrain::Relief::sample`: the height and the shade at a point
+// of the map, its corners' bilinear.
+fn relief_at(p: vec2<f32>) -> vec2<f32> {
+    let last = vec2<i32>(textureDimensions(relief)) - vec2<i32>(1, 1);
+    let p0 = floor(p);
+    let f = p - p0;
+    let i = vec2<i32>(p0);
+    let a = vec2<f32>(textureLoad(relief, clamp(i, vec2<i32>(0), last), 0).rg);
+    let b = vec2<f32>(textureLoad(relief, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), last), 0).rg);
+    let c = vec2<f32>(textureLoad(relief, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), last), 0).rg);
+    let d = vec2<f32>(textureLoad(relief, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), last), 0).rg);
+    let top = a + (b - a) * f.x;
+    let bottom = c + (d - c) * f.x;
+    let r = top + (bottom - top) * f.y;
+    return vec2<f32>(r.x, r.y / SHADE_ONE);
+}
+
+// `sim::MAX_ELEVATION`: the highest ground, levels.
+const MAX_LIFT: f32 = 3.0;
+
+// `view::iso::unproject`: world-screen px to the ground plane, tiles.
+fn unproject(ws: vec2<f32>) -> vec2<f32> {
+    let a = ws.x / 32.0;
+    let b = ws.y / 16.0;
+    return vec2<f32>((a + b) * 0.5, (b - a) * 0.5);
+}
+
 @fragment
 fn fs_backdrop(in: BackOut) -> @location(0) vec4<f32> {
     let px = in.clip.xy;
-    // Window px -> world-screen px -> the ground plane, in tiles
-    // (`view::Camera::from_window`, `view::iso::unproject`).
-    let ws = (px - cam.c1.xy * 0.5) / cam.c0.z + cam.c0.xy;
-    let a = ws.x / 32.0;
-    let b = ws.y / 16.0;
-    let w = vec2<f32>((a + b) * 0.5, (b - a) * 0.5);
-    let dx = length(dpdx(w)) * TEX_PER_TILE;
-    let dy = length(dpdy(w)) * TEX_PER_TILE;
-    let lod = clamp(log2(max(max(dx, dy) * 0.70710677, 1e-6)), 0.0, LAST_LEVEL);
     let size = cam.c2.yz;
+    // Window px -> world-screen px -> the ground plane, in tiles
+    // (`view::Camera::from_window`), lifted to the height of the nearest
+    // edge, twice (`view::terrain::Relief::unproject_past_edge`).
+    let ws = (px - cam.c1.xy * 0.5) / cam.c0.z + cam.c0.xy;
+    // The flat plane's point for the mip level, as the rasteriser has it.
+    let flat = unproject(ws);
+    let dx = length(dpdx(flat)) * TEX_PER_TILE;
+    let dy = length(dpdy(flat)) * TEX_PER_TILE;
+    let lod = clamp(log2(max(max(dx, dy) * 0.70710677, 1e-6)), 0.0, LAST_LEVEL);
+    var w = flat;
+    // Well inside the map (further than the highest ground, `MAX_LIFT`
+    // levels, can lift the point), the haze unlifted: the ground covers
+    // it. Else lifted to the edge's height.
+    let reach = MAX_LIFT * 0.5;
+    let inner = flat.x >= 0.0 && flat.y >= 0.0 && flat.x + reach <= size.x && flat.y + reach <= size.y;
+    if (inner) {
+        return vec4<f32>(grade(haze(w), px), 1.0);
+    }
+    for (var i = 0; i < 2; i++) {
+        let lift = relief_at(clamp(w, vec2<f32>(0.0), size)).x;
+        w = unproject(ws + vec2<f32>(0.0, lift * 16.0));
+    }
     if (w.x >= 0.0 && w.y >= 0.0 && w.x <= size.x && w.y <= size.y) {
         return vec4<f32>(grade(haze(w), px), 1.0);
     }
@@ -375,5 +446,6 @@ fn fs_backdrop(in: BackOut) -> @location(0) vec4<f32> {
     if (light <= 0.0) {
         return vec4<f32>(grade(haze(w), px), 1.0);
     }
-    return vec4<f32>(atmosphere(ground_colour(w, lod), w, 1.0, light, px), 1.0);
+    let shade = relief_at(edge).y;
+    return vec4<f32>(atmosphere(ground_colour(w, lod), w, shade, light, px), 1.0);
 }

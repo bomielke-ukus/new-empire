@@ -185,6 +185,91 @@ fn corner_shade(map: &TileMap, cx: i32, cy: i32) -> f32 {
     }
 }
 
+/// The ground's height and slope shade at every tile corner, for the
+/// atmosphere's backdrop past the map's edge (`docs/look/atmosphere.md`):
+/// the ground there goes on at the height and in the shade of the edge
+/// beside it, so a raised edge shows no seam. Also the texture the GPU's
+/// backdrop reads (two bytes a corner).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Relief {
+    /// Corners across.
+    pub width: u32,
+    /// Corners down.
+    pub height: u32,
+    /// Per corner, row-major: its height in levels, and the mean slope
+    /// shade of the tiles touching it as a shade byte ([`SHADE_ONE`] is 1).
+    pub corners: Vec<[u8; 2]>,
+}
+
+impl Relief {
+    /// A map's corners.
+    pub fn from_map(map: &TileMap) -> Relief {
+        let (w, h) = (map.width().max(0), map.height().max(0));
+        let mut corners = Vec::with_capacity(((w + 1) * (h + 1)) as usize);
+        for cy in 0..=h {
+            for cx in 0..=w {
+                let s = (corner_shade(map, cx, cy) * SHADE_ONE).round().min(255.0) as u8;
+                corners.push([map.corner(cx, cy), s]);
+            }
+        }
+        Relief {
+            width: (w + 1) as u32,
+            height: (h + 1) as u32,
+            corners,
+        }
+    }
+
+    fn at(&self, cx: i32, cy: i32) -> [f32; 2] {
+        let cx = cx.clamp(0, self.width as i32 - 1) as u32;
+        let cy = cy.clamp(0, self.height as i32 - 1) as u32;
+        let c = self.corners[(cy * self.width + cx) as usize];
+        [f32::from(c[0]), f32::from(c[1]) / SHADE_ONE]
+    }
+
+    /// The height (levels) and the shade (1 flat) at world point
+    /// `(x, y)` on the map, bilinear between its corners.
+    pub fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let (i, j) = (x0 as i32, y0 as i32);
+        let (a, b, c, d) = (
+            self.at(i, j),
+            self.at(i + 1, j),
+            self.at(i, j + 1),
+            self.at(i + 1, j + 1),
+        );
+        let lerp = |k: usize| {
+            let top = a[k] + (b[k] - a[k]) * fx;
+            let bottom = c[k] + (d[k] - c[k]) * fx;
+            top + (bottom - top) * fy
+        };
+        (lerp(0), lerp(1))
+    }
+
+    /// The ground point (tiles) under world-screen point `(sx, sy)`
+    /// past the edge of a `w` x `h` map, taking the ground there to be at
+    /// the height of the edge beside it: two steps, each finding the
+    /// nearest edge point and lifting the ground plane to its height.
+    /// With the map flat, [`crate::iso::unproject`]. A point on the
+    /// ground plane further inside the map than the highest ground can
+    /// lift it (its own point lies on the map whatever the height, and the
+    /// ground is drawn over it) is left as it is, unlifted.
+    pub fn unproject_past_edge(&self, sx: f32, sy: f32, w: f32, h: f32) -> (f32, f32) {
+        let mut p = crate::iso::unproject(sx, sy);
+        // Lifting moves the point by half a tile a level along both axes.
+        let reach = f32::from(sim::MAX_ELEVATION) * 0.5;
+        if p.0 >= 0.0 && p.1 >= 0.0 && p.0 + reach <= w && p.1 + reach <= h {
+            return p;
+        }
+        for _ in 0..2 {
+            let (ex, ey) = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+            let (lift, _) = self.sample(ex, ey);
+            p = crate::iso::unproject(sx, sy + lift * crate::iso::ELEV_PX);
+        }
+        p
+    }
+}
+
 fn build_chunk_with(map: &TileMap, cx: i32, cy: i32, textured: bool) -> ChunkMesh {
     let x0 = cx * CHUNK_TILES;
     let y0 = cy * CHUNK_TILES;

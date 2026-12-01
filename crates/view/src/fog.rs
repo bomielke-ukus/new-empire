@@ -94,6 +94,23 @@ impl FogLights {
             self.lights[(cy as u32 * self.width + cx as u32) as usize]
         }
     }
+
+    /// The light at world point `(x, y)` in tiles, 0 to 1: its corners'
+    /// lights, bilinear, the corners clamped to the map's (so a point past
+    /// the edge takes the light of the edge beside it).
+    pub fn bilinear(&self, x: f32, y: f32) -> f32 {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let (i, j) = (x0 as i32, y0 as i32);
+        let at = |a: i32, b: i32| {
+            let a = a.clamp(0, self.width as i32 - 1);
+            let b = b.clamp(0, self.height as i32 - 1);
+            self.at(a, b) as f32 / 255.0
+        };
+        let top = at(i, j) + (at(i + 1, j) - at(i, j)) * fx;
+        let bottom = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * fx;
+        top + (bottom - top) * fy
+    }
 }
 
 #[cfg(test)]

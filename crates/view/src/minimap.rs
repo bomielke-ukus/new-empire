@@ -35,6 +35,16 @@ fn mark(kind: KindId, owner: PlayerId) -> [u8; 4] {
     }
 }
 
+/// Ground never seen on the minimap: black.
+pub const UNSEEN: [u8; 4] = [0, 0, 0, 255];
+/// Ground never seen on the minimap with the new look's skin: the haze's
+/// ink blue ([`crate::atmosphere::HAZE_DARK`]), so the minimap's unknown
+/// is the world's, set in its dark well.
+pub const UNSEEN_HAZE: [u8; 4] = [43, 48, 66, 255];
+/// The map's edge on the minimap with the skin: its bronze
+/// ([`crate::skin::BRONZE`]).
+pub const EDGE: [u8; 4] = crate::skin::BRONZE;
+
 /// A mark drawn over the minimap: the flash of an attack, the ping of a
 /// loss (`docs/03` §6.3).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,7 +76,22 @@ impl Minimap {
     /// [`Minimap::render_for`] with marks drawn over it, each a square
     /// centred on its tile.
     pub fn render_marked(sim: &Simulation, viewer: Option<u8>, marks: &[Mark]) -> Minimap {
-        let mut m = Minimap::render_plain(sim, viewer);
+        Minimap::render_marked_in(sim, viewer, marks, false)
+    }
+
+    /// [`Minimap::render_marked`], with the new look's skin if `skin`
+    /// (`docs/look/ui.md`): ground never seen is the world's haze
+    /// ([`UNSEEN_HAZE`]) rather than black, and the map's edge is a thin
+    /// bronze line ([`EDGE`]), so the diamond reads against its dark well
+    /// and, at its top point, against the haze over the world.
+    pub fn render_marked_in(
+        sim: &Simulation,
+        viewer: Option<u8>,
+        marks: &[Mark],
+        skin: bool,
+    ) -> Minimap {
+        let unseen = if skin { UNSEEN_HAZE } else { UNSEEN };
+        let mut m = Minimap::render_plain(sim, viewer, unseen);
         for mark in marks {
             let r = (mark.size.max(1) - 1) / 2;
             for dy in -r..=mark.size.max(1) - 1 - r {
@@ -78,10 +103,20 @@ impl Minimap {
                 }
             }
         }
+        if skin {
+            let (w, h) = (m.width, m.height);
+            for y in 0..h {
+                for x in 0..w {
+                    if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                        m.pixels[(y * w + x) as usize] = EDGE;
+                    }
+                }
+            }
+        }
         m
     }
 
-    fn render_plain(sim: &Simulation, viewer: Option<u8>) -> Minimap {
+    fn render_plain(sim: &Simulation, viewer: Option<u8>, unseen: [u8; 4]) -> Minimap {
         let map = sim.map();
         let fog = viewer.and_then(|p| sim.fog(p));
         let (w, h) = (map.width() as u32, map.height() as u32);
@@ -89,6 +124,10 @@ impl Minimap {
         for y in 0..h as i32 {
             for x in 0..w as i32 {
                 let state = fog.map_or(Visibility::Visible, |f| f.state(x, y));
+                if state == Visibility::Unexplored {
+                    pixels[(y as u32 * w + x as u32) as usize] = unseen;
+                    continue;
+                }
                 let c = terrain_colour(map.terrain(x, y));
                 let shade = (0.82 + 0.06 * map.elevation(x, y) as f32)
                     * fog::tile_light(state) as f32
@@ -238,6 +277,38 @@ mod tests {
             "outside the diamond"
         );
         assert_eq!(r.to_uv(0.0, 0.0), None);
+    }
+
+    /// With the skin (`docs/look/ui.md`), ground never seen is the
+    /// haze's blue rather than black, the map's edge a bronze line, and the
+    /// rest as without it.
+    #[test]
+    fn the_skins_minimap_is_hazed_and_edged() {
+        let sim = Simulation::new(3, SimConfig::default());
+        let (plain, skinned) = (
+            Minimap::render_for(&sim, Some(0)),
+            Minimap::render_marked_in(&sim, Some(0), &[], true),
+        );
+        let fog = sim.fog(0).unwrap();
+        let (w, h) = (plain.width, plain.height);
+        let mut unseen = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let (a, b) = (
+                    plain.pixels[(y * w + x) as usize],
+                    skinned.pixels[(y * w + x) as usize],
+                );
+                if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                    assert_eq!(b, EDGE);
+                } else if fog.state(x as i32, y as i32) == Visibility::Unexplored {
+                    assert_eq!((a, b), (UNSEEN, UNSEEN_HAZE));
+                    unseen += 1;
+                } else {
+                    assert_eq!(a, b);
+                }
+            }
+        }
+        assert!(unseen > 1000);
     }
 
     /// REQ: GD-FOG-01

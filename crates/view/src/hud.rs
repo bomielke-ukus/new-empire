@@ -1057,8 +1057,11 @@ impl<'a> Painter<'a> {
         if let Some(pw) = big {
             g.picture = Some((k, skin::BIG, (b.x + 3.0, b.y + 2.0, pw, b.h - 4.0)));
             g.tx = b.x + 3.0 + pw + 4.0;
-        } else if self.icon_width(skin::PORTRAIT_ID + k, 0).is_some() {
-            g.picture = Some((k, 0, (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0)));
+        } else if self
+            .icon_width(skin::PORTRAIT_ID + k, skin::SMALL_CROP)
+            .is_some()
+        {
+            g.picture = Some((k, skin::SMALL_CROP, (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0)));
             g.tx = b.x + 30.0;
         }
         g
@@ -2594,9 +2597,44 @@ impl Hud {
                     );
                 }
                 ty += 22.0;
+                // With the skin, its picture in a small framed inset at
+                // the right, under the bar; the lines beside it keep
+                // clear of it (`docs/look/ui.md`).
+                let portrait = skin::PORTRAIT_ID + world.kind[i];
+                let inset = p
+                    .icon_width(portrait, skin::PANEL)
+                    .map(|_| {
+                        let (iw, ih) = (skin::PANEL_W + 6.0, skin::PANEL_H + 6.0);
+                        (left_w - 10.0 - iw, ty, iw, ih)
+                    })
+                    .filter(|r| r.0 > 120.0);
+                let text_w = match inset {
+                    Some((ix, ..)) => ix - 16.0,
+                    None => text_w,
+                };
+                if let Some((ix, iy, iw, ih)) = inset {
+                    p.boxed(ix, iy, iw, ih, skin::Style::Trough, false);
+                    p.icon_at(
+                        portrait,
+                        skin::PANEL,
+                        (ix + 3.0, iy + 3.0, iw - 6.0, ih - 6.0),
+                        row_for_owner(world.owner[i]),
+                    );
+                }
                 if let Some(done) = world.construction[i] {
+                    let frac = done as f32 / info.build_work().max(1) as f32;
                     let pct = done * 100 / info.build_work().max(1);
-                    p.text(10.0, ty, &format!("BUILDING {pct}%"), false, 1.0);
+                    let line = format!("BUILDING {pct}%");
+                    p.text(10.0, ty, &line, false, 1.0);
+                    if p.skinned() {
+                        // A gold bar beside the words, as the site's bar
+                        // over the world.
+                        let bx = (10.0 + p.measure(&line, 1.0) + 6.0).round();
+                        let bw = 10.0 + text_w - bx;
+                        if bw > 20.0 {
+                            p.bar(bx, ty + 1.0, bw, 6.0, frac, skin::GOLD);
+                        }
+                    }
                     ty += 12.0;
                 }
                 if let Some((r, n)) = world.carry[i] {
@@ -2799,6 +2837,52 @@ impl Hud {
                     .count();
                 p.text(10.0, ty, &format!("{n} SELECTED"), false, 2.0);
                 ty += 20.0;
+                // With the skin, a chip per kind along the foot: its
+                // picture and how many (`docs/look/ui.md`).
+                if p.skinned() {
+                    let mut by_kind: Vec<(KindId, usize, u8)> = Vec::new();
+                    for s in &selected {
+                        let k = world.kind[s.index()];
+                        match by_kind.iter_mut().find(|e| e.0 == k) {
+                            Some(e) => e.1 += 1,
+                            None => by_kind.push((k, 1, world.owner[s.index()])),
+                        }
+                    }
+                    // Villagers first, then the soldiers in table order.
+                    by_kind.sort_by_key(|e| (e.0 != kinds::VILLAGER, e.0));
+                    let sy = py + BOTTOM_PANEL - 32.0;
+                    let mut bx = 10.0;
+                    for (k, count, owner) in by_kind {
+                        let portrait = skin::PORTRAIT_ID + k;
+                        if p.icon_width(portrait, skin::SMALL_CROP).is_none() {
+                            continue;
+                        }
+                        let (cw, ch) = (30.0, 24.0);
+                        if bx + cw > left_w - 10.0 {
+                            break;
+                        }
+                        p.boxed(bx, sy, cw, ch, skin::Style::Button, false);
+                        p.icon_at(
+                            portrait,
+                            skin::SMALL_CROP,
+                            (bx + 1.0, sy + 1.0, cw - 2.0, ch - 2.0),
+                            row_for_owner(owner),
+                        );
+                        let num = count.to_string();
+                        let nw = p.measure(&num, 1.0).max(5.0) + 4.0;
+                        let (kx, ky) = (bx + cw - nw + 2.0, sy + ch - 9.0);
+                        p.boxed(kx, ky, nw, 11.0, skin::Style::Trough, false);
+                        let tw = p.measure(&num, 1.0);
+                        p.type_in(
+                            (kx + (nw - tw) / 2.0).round(),
+                            ky + 2.0,
+                            &num,
+                            skin::Ink::Cream,
+                            1.0,
+                        );
+                        bx += cw + 6.0;
+                    }
+                }
                 if villagers > 0 {
                     p.text(10.0, ty, &format!("{villagers} VILLAGERS"), false, 1.0);
                     ty += 12.0;
@@ -3619,6 +3703,104 @@ mod tests {
             .find(|s| sim.world().kind[s.index()] == kind && sim.world().owner[s.index()] == 0)
             .unwrap()
             .index() as u32
+    }
+
+    /// With the skin, the selection panel shows what is selected
+    /// (`docs/look/ui.md`): one thing's own picture in a framed inset at
+    /// the right of the panel's left part, under its health bar, and a chip
+    /// per kind, with the count, for a group; nothing that is clicked
+    /// moves, and without the skin nothing of it is drawn.
+    #[test]
+    fn the_skin_pictures_the_selection() {
+        use crate::sheets::{fixture, Sheet};
+        let dir = fixture::scratch("hud-portrait");
+        let sheets: Vec<Sheet> = ["town_center", "villager"]
+            .iter()
+            .map(|n| Sheet::load(&fixture::write_set(&dir, n)).unwrap())
+            .collect();
+        let skinned = Atlas::with_sheets_skinned(&sheets, crate::sprites::ATLAS_PAGE_HEIGHT, true);
+        let plain = Atlas::with_sheets(&sheets);
+        let sim = Simulation::new(5, SimConfig::default());
+        let camera = Camera::new(sim.map().width(), sim.map().height(), (1280.0, 720.0));
+        let tc = first_owned(&sim, kinds::TOWN_CENTER);
+        let villagers: Vec<u32> = sim
+            .world()
+            .slots()
+            .filter(|s| {
+                sim.world().kind[s.index()] == kinds::VILLAGER && sim.world().owner[s.index()] == 0
+            })
+            .map(|s| s.index() as u32)
+            .take(2)
+            .collect();
+        let input = |selected: &[u32]| -> Vec<(Hud, Hud)> {
+            [&skinned, &plain]
+                .map(|a| {
+                    Hud::build(
+                        a,
+                        &HudInput {
+                            sim: &sim,
+                            player: 0,
+                            camera: &camera,
+                            selected,
+                            build_mode: None,
+                            fps: 60.0,
+                            paused: false,
+                            speed: 1.0,
+                            status: "T0",
+                            hover: None,
+                            banner: None,
+                            ui_scale: 1.0,
+                            help: false,
+                            targeting: false,
+                            defences: false,
+                            settings: &DEFAULT_SETTINGS,
+                            notices: &[],
+                            hint: None,
+                            narration: None,
+                            flash: [false; 4],
+                            perf: None,
+                            fresh: &[],
+                        },
+                    )
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+                .chunks(2)
+                .map(|p| (p[0].clone(), p[1].clone()))
+                .collect()
+        };
+        let drawn = |hud: &Hud, atlas: &Atlas, kind: KindId, index: u8| {
+            let f = atlas
+                .frame_exact(skin::PORTRAIT_ID + kind, 0, index)
+                .copied();
+            f.and_then(|f| {
+                hud.sprites
+                    .iter()
+                    .find(|s| s.page == f.page && s.u == f.x && s.v == f.y)
+                    .copied()
+            })
+        };
+        let py = 720.0 - BOTTOM_PANEL;
+        let (one, one_plain) = input(&[tc]).remove(0);
+        let pic = drawn(&one, &skinned, kinds::TOWN_CENTER, skin::PANEL).expect("a portrait");
+        assert!(
+            pic.x > 150.0 && pic.x + pic.w < 260.0,
+            "at the right: {pic:?}"
+        );
+        assert!(
+            pic.y > py + 40.0 && pic.y + pic.h < 720.0,
+            "under the bar: {pic:?}"
+        );
+        assert!(drawn(&one_plain, &plain, kinds::TOWN_CENTER, skin::PANEL).is_none());
+        assert_eq!(one.buttons, one_plain.buttons, "nothing clicked moves");
+        let (group, group_plain) = input(&villagers).remove(0);
+        let chip = drawn(&group, &skinned, kinds::VILLAGER, skin::SMALL_CROP).expect("a chip");
+        assert!(chip.x < 260.0 && chip.y > py + 60.0, "{chip:?}");
+        assert_eq!(group.buttons, group_plain.buttons);
+        assert!(
+            group.sprites.len() > group_plain.sprites.len(),
+            "the chip and its count"
+        );
     }
 
     /// The command grid gains its buttons as the age arrives, the queue strip

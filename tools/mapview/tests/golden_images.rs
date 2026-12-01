@@ -775,6 +775,33 @@ const SCENES: &[Scene] = &[
         ],
     },
     Scene {
+        // The Greek town in the Tool Age (`--age tool`): only what that
+        // age can build, and the buildings a player has before the Bronze
+        // Age in their early looks (`docs/look/buildings.md`, "Which
+        // look"): the megaron, thatched huts, a palisaded drill yard, a
+        // log tower, a wattle-fenced field, a log jetty; the range, stable
+        // and market keep their one look.
+        name: "look-town-early",
+        args: &[
+            "--scenario",
+            "town",
+            "--civ",
+            "Greeks",
+            "--age",
+            "tool",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--zoom",
+            "1",
+            "--width",
+            "1600",
+            "--height",
+            "900",
+        ],
+    },
+    Scene {
         // The new art's units (`docs/look/units.md`): two ranks of
         // hoplites closing and fighting in front of the Greek Town Center,
         // blue against red, facings mirrored, a body down, and villagers

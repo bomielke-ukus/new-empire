@@ -685,10 +685,19 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
     };
     let (ax, ay) = view::iso::project(3.0, 6.0, 0.0);
     let (bx, by) = view::iso::project(8.0, 6.0, 0.0);
+    // A tall one on the last tile seen, at the haze's feathered edge: it
+    // fades into the haze as the ground at its foot does, and softly over
+    // the ground never seen behind it.
+    let (cx, cy) = view::iso::project(11.5, 10.5, 0.0);
+    let tall = view::SpriteInstance {
+        h: 56.0,
+        ..sprite(cx - 12.0, cy - 56.0, view::fog::EXPLORED, false)
+    };
     let scene = Scene {
         sprites: vec![
             sprite(ax - 12.0, ay - 24.0, 255, false),
             sprite(bx - 12.0, by - 24.0, view::fog::EXPLORED, false),
+            tall,
         ],
         ui: vec![sprite(8.0, 8.0, 255, true)],
     };
@@ -710,7 +719,15 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
         types: &types,
     };
     let mut cpu = view::raster::Image::new(w, h, [0, 0, 0, 255]);
-    view::raster::draw_backdrop(&mut cpu, &camera, Some(&lights), ground, time);
+    let relief = view::terrain::Relief::from_map(&map);
+    view::raster::draw_backdrop(
+        &mut cpu,
+        &camera,
+        Some(&lights),
+        ground,
+        Some(&relief),
+        time,
+    );
     view::raster::draw_ground_with(
         &mut cpu,
         &camera,
@@ -724,6 +741,7 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
     let atmo = view::raster::Atmosphere {
         noise: &art.noise,
         time,
+        fog: Some(&lights),
     };
     view::raster::draw_sprites_with(&mut cpu, &camera, &atlas, &pal, &scene.sprites, Some(atmo));
     view::raster::draw_sprites(&mut cpu, &camera, &atlas, &pal, &scene.ui);
@@ -780,6 +798,63 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
         assert!(
             (0..3).all(|k| (g[k] as i32 - p[k] as i32).abs() <= 1),
             "UI at {x},{y}: {g:?} vs {p:?}"
+        );
+    }
+    // Zoomed in, where the glints are read finer, and out, where the
+    // haze's mottle is calmer: the ground still as the rasteriser draws it.
+    for (zoom, at) in [(4, (3.0, 5.0)), (0, (8.0, 8.0))] {
+        let mut camera = camera;
+        camera.set_zoom_index(zoom);
+        camera.look_at_tile(at.0, at.1);
+        let gpu = {
+            let target = target(&device, format, w, h);
+            renderer.render(
+                &device,
+                &queue,
+                &target.create_view(&Default::default()),
+                &camera,
+                &Scene::default(),
+                None,
+            );
+            read_back(&device, &queue, &target, w, h)
+        };
+        let mut cpu = view::raster::Image::new(w, h, [0, 0, 0, 255]);
+        view::raster::draw_backdrop(
+            &mut cpu,
+            &camera,
+            Some(&lights),
+            ground,
+            Some(&relief),
+            time,
+        );
+        view::raster::draw_ground_with(
+            &mut cpu,
+            &camera,
+            &view::terrain::build_all_textured(&map),
+            Some(&lights),
+            ground,
+            time,
+            true,
+        );
+        let (mut far, mut sum) = (0usize, 0u64);
+        for y in 0..h {
+            for x in 0..w {
+                let g = gpu[(y * w + x) as usize];
+                let c = cpu.get(x as i32, y as i32);
+                let d = (0..3)
+                    .map(|k| (g[k] as i32 - c[k] as i32).unsigned_abs())
+                    .max()
+                    .unwrap();
+                sum += d as u64;
+                far += usize::from(d > 6);
+            }
+        }
+        let mean = sum as f64 / total as f64;
+        eprintln!("atmosphere at zoom {zoom}: mean channel delta {mean:.2}, {far} over 6");
+        assert!(mean < 1.5, "zoom {zoom}: mean channel delta {mean:.2}");
+        assert!(
+            far * 100 < total,
+            "zoom {zoom}: {far} of {total} differ by more than 6"
         );
     }
     // And off, the same renderer draws the ground as it did.

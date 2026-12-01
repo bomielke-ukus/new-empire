@@ -4,8 +4,8 @@
     /usr/bin/python3.13 tools/look/export_all.py [--only NAME ...] [--jobs N]
         [--force] [--samples N] [--out assets/look] [--debug DIR] [--list]
 
-Imports each of greek.py, egyptian.py, mesopotamian.py and asian.py that
-exists, reads its `SETS` table and runs export.py on every entry, with its
+Imports each of greek.py, egyptian.py, mesopotamian.py and asian.py (and
+their early looks, greek_early.py ...) that exists, reads its `SETS` table and runs export.py on every entry, with its
 construction stages and rubble (--stages). A set whose manifest carries the
 same export hash is skipped: the hash covers the entry itself, the source of
 the module that draws it and of every tools/look module that module imports
@@ -52,7 +52,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-MODULES = ("greek", "egyptian", "mesopotamian", "asian", "nature", "fx", "fx_combat", "units",
+MODULES = ("greek", "egyptian", "mesopotamian", "asian", "greek_early", "egyptian_early",
+           "mesopotamian_early", "asian_early", "nature", "fx", "fx_combat", "units",
            "units_foot", "units_naval", "units_mounted")
 KEYS = {"func", "cls", "tiles", "kwargs", "fit", "model_tiles", "stages", "anims", "sun_angle",
         "samples", "fires", "timing", "scale"}

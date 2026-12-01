@@ -37,7 +37,11 @@ ground as before: 0 never seen, 0.5 seen once, 1 in sight.
 - **Haze** where the light is 0: a mix of ink blue (0.17, 0.19, 0.26)
   and dusky grey (0.25, 0.25, 0.29) by the noise at about 20 and 6 tiles
   across, in world space, so it pans with the map. Exactly the haze,
-  whatever the ground under it.
+  whatever the ground under it. Zoomed out the mottle is calmer, or its
+  clouds crowd the window and read as a storm: its contrast about the
+  middle is 40% at zoom level 0.5 (`HAZE_CALM`), rising to all of it at
+  zoom level 1 and in (`atmosphere::haze_contrast`; the zoom level is the
+  player's, display scale aside, the camera uniform's `c1.z` on the GPU).
 - **Feather**: known ground rises out of the haze as the light goes from 0
   to 0.5, after the noise (about 3 tiles and 1 across) takes up to 0.4 off
   the light. So the edge wobbles instead of following the tile corners,
@@ -50,22 +54,50 @@ ground as before: 0 never seen, 0.5 seen once, 1 in sight.
   remembered rather than as merely dark. Between 0.5 and 1 it blends to the
   colour itself. Buildings and nodes drawn from memory (sprite light 128)
   get the same tone.
+- **Sprites in the haze**: a world sprite fades into the haze as the
+  ground behind it does, so a tree or a building on the last tiles
+  explored no longer stands out of the haze with a hard edge. Worked once
+  a sprite on the CPU (`atmosphere::sprite_fog`, handed to the GPU in its
+  instance data, so the sprite shader still reads no texture): how far the
+  ground rises out of the haze (`atmosphere::known`, the feather and ramp
+  above) at its foot, and at the ground points under its box's four
+  corners, interpolated across it; and the haze's colour at its foot. A
+  pixel shows no more of itself than the ground at the foot does (all of
+  the sprite stands in that haze), and over ground never seen behind it,
+  all of that haze at the sprite's foot and 60% of it from 48 px up
+  (`SPRITE_VEIL_SOFT`, `SPRITE_VEIL_RISE`); never less than 30% of itself
+  (`SPRITE_VEIL_MIN`): what stands on known ground is never lost. This
+  only ever hides: a tall sprite on a known tile over unknown ground shows
+  as it always has, softened (tested:
+  `raster::tests::the_atmospheres_fog_leaks_nothing_of_ground_never_seen`
+  draws sprites on known tiles over random fog: over ground never seen,
+  nothing of that ground shows and the sprites are nearer the haze than
+  drawn without it).
 
 ## The map's edge
 
 A backdrop pass draws first, under the ground: a triangle over the whole
-window, each pixel's point on the ground plane (elevation 0). On the map,
-the haze (the ground covers it). Past the edge, the ground goes on as the
-map ends (types clamp), in the fog's light at the nearest point of the
-edge (so ground beside a never-seen edge tile is haze), faded out over 1.6
-tiles, the distance stretched by the noise so the fade is ragged.
+window, each pixel's point on the ground. On the map, the haze (the
+ground covers it). Past the edge, the ground goes on as the map ends
+(types clamp) at the height and in the slope's shade of the edge beside
+it (`terrain::Relief`, a texture of corner heights and shades on the GPU:
+each pixel is lifted to the height of the nearest edge point, twice, so
+a raised edge shows no seam), in the fog's light at the nearest point of
+the edge (so ground beside a never-seen edge tile is haze), faded out
+over 1.6 tiles, the distance stretched by the noise so the fade is
+ragged. A pixel further inside the map than the highest ground can lift
+it is the haze unlifted, without reading the relief.
 
 ## Cloud shadows
 
 Two reads of the noise, 32 and 40 tiles across, drifting toward the
 world's -x (up and left on screen) at 0.06 and 0.08 tiles a second, mixed
-0.55 to 0.45; the shadow rises over 0.54 to 0.68 of it, darkening by 15%
-at most, on about a quarter of the ground. Applied to ground in sight
+0.55 to 0.45; the shadow rises over 0.54 to 0.68 of it, darkening by 17%
+at most (`CLOUD_DEPTH`, 15% before: in a strip of four frames 40 s
+apart the Greek temple's marble changed by 7.9% and a stretch of grass by
+9%; now 9.2% and 10.6%, and about 38% of the window changes by 8% or
+more; `cloud_shadows_are_perceptible_in_motion`), on about a quarter of
+the ground. Applied to ground in sight
 (scaled down to none on memories, and not on the haze). A world sprite
 takes the shadow at its foot (the middle of its box's bottom edge,
 unprojected), computed on the CPU once per sprite
@@ -87,7 +119,10 @@ which differs from grading the finished frame only at translucent edges.
 On deep water only, weighted by its share of the blend: two fine reads of
 the noise (0.6 and 0.85 tiles across, drifting with the water two ways)
 must both be high, and a broad one too, so the glints are sparse, small
-and never line up; up to 55% white.
+and never line up; up to 55% white. Zoomed in past 1, the fine reads are
+taken finer by the zoom level (`atmosphere::glint_scale`), so a glint
+stays a point a few pixels across on screen instead of swelling into a
+blob (`glints_stay_small_on_screen_zoomed_in`).
 
 ## Combat feedback and life
 
@@ -134,9 +169,22 @@ the Greek town 1.19 s to 1.52 s; a fogged start 0.96 s to 1.67 s (the
 haze and backdrop cover most of the window). The golden-image test went
 from 14.3 s to 18.5 s (with one more scene).
 
-GPU: one more full-window triangle (the backdrop: 2 noise samples a pixel,
-the full ground shader only in the 1.6-tile band past the edge); on ground
-in sight, 2 more noise samples (the clouds), 2 + 2 more (feather, haze)
-only near the fog's edge, 3 more on deep water (glints); sprites, no
-texture samples, a few dozen ALU operations for the tone and the grade.
+Since trimmed, pixels unchanged: the ground never seen is the haze alone,
+without first working out the ground it hides; and `mapview` draws the
+backdrop only where the ground leaves it showing
+(`raster::draw_ground_in_atmosphere`, the same picture to the byte as the
+backdrop then the ground, tested). Profiled (`perf`, the fogged start at
+1920 x 1080), the drawing of the ground and backdrop went from 0.86 s of
+CPU to 0.34 s; the whole run (best of five, a busy machine) from about
+2.0 s to 1.8 s, against 1.2 s without the atmosphere; the rest is loading
+the art.
+
+GPU: one more full-window triangle (the backdrop: 2 noise samples a pixel
+inside the map, the relief's 8 loads and the full ground shader only past
+the edge); on ground in sight, 2 more noise samples (the clouds), 2 + 2
+more (feather, haze) only near the fog's edge, 3 more on deep water
+(glints); sprites, no texture samples, a few dozen ALU operations for the
+tone, the haze and the grade. Trimmed: the land's tint (2 noise samples)
+is read only where there is land in the blend, and the foam's smoothed
+water reads the 3 x 3 tiles its four points share once (9 loads, not 16).
 Turn the setting off on a slow machine.

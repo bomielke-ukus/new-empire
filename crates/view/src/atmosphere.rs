@@ -29,6 +29,10 @@ pub const HAZE_LIGHT: [f32; 3] = [0.25, 0.25, 0.29];
 /// The noise scales the haze is mottled at, multiples of
 /// [`NOISE_PER_TILE`]: about 20 and 6 tiles across.
 pub const HAZE_SCALES: [f32; 2] = [0.4, 1.3];
+/// How much of the haze's mottle shows zoomed all the way out (zoom
+/// level 0.5), where its clouds would otherwise crowd the window and read
+/// as a storm; it rises to all of it at zoom level 1 ([`haze_contrast`]).
+pub const HAZE_CALM: f32 = 0.4;
 /// The feather: how far, in fog light, the noise pushes the haze onto
 /// known ground, at most.
 pub const FEATHER: f32 = 0.4;
@@ -48,8 +52,11 @@ pub const CLOUD_SCALES: [f32; 2] = [0.25, 0.2];
 /// Toward the world's -x, up and to the left on screen, 0.06 and 0.08
 /// tiles a second.
 pub const CLOUD_DRIFT: f32 = 0.5;
-/// How much a cloud's shadow darkens, at its thickest.
-pub const CLOUD_DEPTH: f32 = 0.15;
+/// How much a cloud's shadow darkens, at its thickest: enough that, as
+/// the clouds drift, a stretch of grass or a white marble temple goes
+/// darker or lighter by 8% and more over a couple of minutes (subtle in a
+/// still, seen in motion); at most 18%.
+pub const CLOUD_DEPTH: f32 = 0.17;
 /// The share of the sky in cloud: the noise over which the shadow rises.
 pub const CLOUD_EDGES: [f32; 2] = [0.54, 0.68];
 /// The grade's extra saturation at mid-grey (none at black or white).
@@ -84,14 +91,29 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
+/// How much of the haze's mottle shows at zoom level `zoom_level` (the
+/// player's, display scale aside): [`HAZE_CALM`] at 0.5, rising to all of
+/// it at 1 and above.
+#[inline]
+pub fn haze_contrast(zoom_level: f32) -> f32 {
+    (HAZE_CALM + (1.0 - HAZE_CALM) * (zoom_level - 0.5) * 2.0).clamp(HAZE_CALM, 1.0)
+}
+
 /// The haze over never-seen ground at world `(x, y)` (tiles): ink blue,
-/// mottled lighter over tens of tiles.
-pub fn haze(noise: &[u8], x: f32, y: f32) -> [f32; 3] {
+/// mottled lighter over tens of tiles, the mottle's contrast `contrast`
+/// (from [`haze_contrast`]) about its middle.
+pub fn haze(noise: &[u8], x: f32, y: f32, contrast: f32) -> [f32; 3] {
     let a = HAZE_SCALES[0] * NOISE_PER_TILE;
     let b = HAZE_SCALES[1] * NOISE_PER_TILE;
     let n = noise_at(noise, x * a + 59.0, y * a + 173.0) * 0.7
         + noise_at(noise, y * b + 211.0, x * b + 7.0) * 0.3;
-    mix3(HAZE_DARK, HAZE_LIGHT, smoothstep(0.3, 0.7, n))
+    let t = smoothstep(0.3, 0.7, n);
+    let t = if contrast >= 1.0 {
+        t
+    } else {
+        0.5 + (t - 0.5) * contrast
+    };
+    mix3(HAZE_DARK, HAZE_LIGHT, t)
 }
 
 /// How far the haze reaches onto known ground at world `(x, y)`, in fog
@@ -171,18 +193,29 @@ pub fn cloud_in(cloud: f32, light: f32) -> f32 {
     1.0 - (1.0 - cloud) * smoothstep(0.5, 1.0, light)
 }
 
-/// The glints on deep water at world `(x, y)` at `time`: how much of a
-/// glint is laid over, 0 to [`GLINT_MAX`], where `deep` of the blend is
-/// deep water. Small and sparse: two fine reads of the noise at scales
-/// that do not divide each other, drifting different ways with the
-/// water, must both be high, and a broad one too, so the glints neither
-/// line up in a lattice nor fill the sea.
-pub fn glint(noise: &[u8], x: f32, y: f32, time: f32, deep: f32) -> f32 {
+/// How much finer the glints' noise is read at zoom level `zoom_level`:
+/// 1 up to zoom level 1, then the zoom, so a glint stays the same few
+/// pixels across on screen however close the camera comes, instead of
+/// swelling into a blob.
+#[inline]
+pub fn glint_scale(zoom_level: f32) -> f32 {
+    zoom_level.max(1.0)
+}
+
+/// The glints on deep water at world `(x, y)` at `time`, seen at zoom
+/// level `zoom_level`: how much of a glint is laid over, 0 to
+/// [`GLINT_MAX`], where `deep` of the blend is deep water. Small and
+/// sparse: two fine reads of the noise at scales that do not divide each
+/// other (finer when zoomed in, [`glint_scale`]), drifting different ways
+/// with the water, must both be high, and a broad one too, so the glints
+/// neither line up in a lattice nor fill the sea.
+pub fn glint(noise: &[u8], x: f32, y: f32, time: f32, deep: f32, zoom_level: f32) -> f32 {
     if deep <= 0.0 {
         return 0.0;
     }
-    let a = GLINT_SCALES[0] * NOISE_PER_TILE;
-    let b = GLINT_SCALES[1] * NOISE_PER_TILE;
+    let fine = glint_scale(zoom_level);
+    let a = GLINT_SCALES[0] * NOISE_PER_TILE * fine;
+    let b = GLINT_SCALES[1] * NOISE_PER_TILE * fine;
     let f = noise_at(
         noise,
         x * a + GLINT_DRIFT[0] * time + 3.0,
@@ -267,15 +300,138 @@ pub fn sprite_cloud(noise: &[u8], rect: (f32, f32, f32, f32), light: u8, time: f
     (c * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+/// How much of a world sprite always shows against the haze, at least:
+/// what stands on known ground is never lost in it.
+pub const SPRITE_VEIL_MIN: f32 = 0.3;
+/// How much of the haze a world sprite's pixels high above its foot take
+/// over ground never seen (behind a tall sprite on known ground, which
+/// shows as it always has, only softened): the rest of the sprite still
+/// shows. At its foot, all of it, as the ground there.
+pub const SPRITE_VEIL_SOFT: f32 = 0.6;
+/// How far above a sprite's foot (world-screen px) its pixels go from
+/// taking all the haze behind them to [`SPRITE_VEIL_SOFT`] of it.
+pub const SPRITE_VEIL_RISE: f32 = 48.0;
+
+/// How far ground at world `(x, y)` lit `light` (0 to 1, interpolated)
+/// rises out of the haze: 0 all haze, 1 none, as [`fog_tone`] mixes it,
+/// with the same feather.
+pub fn known(noise: &[u8], light: f32, x: f32, y: f32) -> f32 {
+    if light <= 0.0 {
+        0.0
+    } else if light >= KNOWN_RAMP + FEATHER {
+        1.0
+    } else {
+        smoothstep(0.0, KNOWN_RAMP, light - feather(noise, x, y).max(0.0))
+    }
+}
+
+/// The fog as it falls on a world sprite, worked once per sprite on the
+/// CPU and handed to both renderers (the GPU in its instance data,
+/// [`SpriteFog::pack`]), so the sprite fades into the haze as the ground
+/// behind it does, without the sprite shader reading a texture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SpriteFog {
+    /// How far the ground under its box's corners (top left, top right,
+    /// bottom left, bottom right; each window point taken down to the
+    /// ground plane) rises out of the haze ([`known`]), out of 255: what
+    /// lies behind its pixels, interpolated across it. The bottom edge is
+    /// where it stands.
+    pub corners: [u8; 4],
+    /// How far the ground at its foot ([`sprite_ground`]) rises out of the
+    /// haze, out of 255: all of the sprite stands in that much haze.
+    pub foot: u8,
+    /// The haze at its foot, sRGB bytes.
+    pub haze: [u8; 3],
+}
+
+impl SpriteFog {
+    /// No fog on it at all.
+    pub const CLEAR: SpriteFog = SpriteFog {
+        corners: [255; 4],
+        foot: 255,
+        haze: [0; 3],
+    };
+
+    /// As two words of the GPU's sprite instance: the corners, a byte
+    /// each from the lowest; then the haze's three bytes and the foot.
+    pub fn pack(&self) -> [u32; 2] {
+        let [a, b, c, d] = self.corners.map(u32::from);
+        let [r, g, bl] = self.haze.map(u32::from);
+        [
+            a | b << 8 | c << 16 | d << 24,
+            r | g << 8 | bl << 16 | u32::from(self.foot) << 24,
+        ]
+    }
+
+    /// How much of the sprite shows at `(u, v)` across its box (0 to 1
+    /// from its top left), `above` world-screen px over its bottom edge:
+    /// no more than the ground at its foot shows (a sprite standing in the
+    /// feather fades as the ground there does, all of it), and over the
+    /// ground behind it ([`known`], interpolated from the corners) all of
+    /// that haze at its bottom edge, [`SPRITE_VEIL_SOFT`] of it
+    /// [`SPRITE_VEIL_RISE`] up and higher; never less than
+    /// [`SPRITE_VEIL_MIN`]. 1 (exactly) where the fog does not touch it.
+    pub fn veil(&self, u: f32, v: f32, above: f32) -> f32 {
+        if self.corners == [255; 4] && self.foot == 255 {
+            return 1.0;
+        }
+        let k = self.corners.map(|c| f32::from(c) / 255.0);
+        let top = k[0] + (k[1] - k[0]) * u;
+        let bottom = k[2] + (k[3] - k[2]) * u;
+        let behind = top + (bottom - top) * v;
+        let rise = (above / SPRITE_VEIL_RISE).clamp(0.0, 1.0);
+        let soft = 1.0 - (1.0 - SPRITE_VEIL_SOFT) * rise;
+        let foot = f32::from(self.foot) / 255.0;
+        foot.min(1.0 - soft * (1.0 - behind)).max(SPRITE_VEIL_MIN)
+    }
+}
+
+/// The fog on a world sprite at `(x, y, w, h)` (world-screen px), in the
+/// fog's lights `fog` (none: [`SpriteFog::CLEAR`]), seen at zoom level
+/// `zoom_level` (the haze's mottle, [`haze_contrast`]).
+pub fn sprite_fog(
+    noise: &[u8],
+    fog: Option<&crate::fog::FogLights>,
+    rect: (f32, f32, f32, f32),
+    zoom_level: f32,
+) -> SpriteFog {
+    let Some(fog) = fog else {
+        return SpriteFog::CLEAR;
+    };
+    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    let at = |sx: f32, sy: f32| {
+        let (x, y) = crate::iso::unproject(sx, sy);
+        byte(known(noise, fog.bilinear(x, y), x, y))
+    };
+    let (x, y, w, h) = rect;
+    let corners = [at(x, y), at(x + w, y), at(x, y + h), at(x + w, y + h)];
+    let (gx, gy) = sprite_ground(x, y, w, h);
+    let foot = byte(known(noise, fog.bilinear(gx, gy), gx, gy));
+    let haze = if corners == [255; 4] && foot == 255 {
+        [0; 3]
+    } else {
+        haze(noise, gx, gy, haze_contrast(zoom_level)).map(byte)
+    };
+    SpriteFog {
+        corners,
+        foot,
+        haze,
+    }
+}
+
 /// A world sprite's colour (sRGB 0 to 1, already tinted) as the
 /// atmosphere draws it at window pixel `(px, py)`: in its cloud
 /// (`shade`, a byte from [`sprite_cloud`]), toned by its light as the fog
-/// tones the ground (a memory is faded and cool, not merely dim), and
-/// graded.
+/// tones the ground (a memory is faded and cool, not merely dim), faded
+/// into `haze` (sRGB bytes) to show only `veil` of itself
+/// ([`SpriteFog::veil`]), and graded.
+#[allow(clippy::too_many_arguments)]
 pub fn sprite_colour(
     c: [f32; 3],
     light: u8,
     shade: u8,
+    veil: f32,
+    haze: [u8; 3],
     px: f32,
     py: f32,
     viewport: (f32, f32),
@@ -283,6 +439,11 @@ pub fn sprite_colour(
     let k = f32::from(shade) / 255.0;
     let lit = [c[0] * k, c[1] * k, c[2] * k];
     let toned = fog_tone(lit, f32::from(light) / 255.0, || 0.0, || [0.0; 3]);
+    let toned = if veil >= 1.0 {
+        toned
+    } else {
+        mix3(haze.map(|v| f32::from(v) / 255.0), toned, veil)
+    };
     grade(toned, px, py, viewport)
 }
 
@@ -322,7 +483,7 @@ mod tests {
             assert_eq!(f, feather(&art.noise, x, y));
             lo = lo.min(f);
             hi = hi.max(f);
-            let h = haze(&art.noise, x, y);
+            let h = haze(&art.noise, x, y, 1.0);
             for k in 0..3 {
                 assert!(h[k] >= HAZE_DARK[k] - 1e-6 && h[k] <= HAZE_LIGHT[k].max(HAZE_DARK[k]));
             }
@@ -364,6 +525,35 @@ mod tests {
         assert_eq!(sprite_cloud(n, rect, 128, 3.0), 255);
     }
 
+    /// The clouds are seen in motion: over a strip of four frames 40
+    /// seconds apart, a good share of the ground goes 8% darker or lighter
+    /// (on grass and on white marble alike, the shadow being a factor),
+    /// while no stretch ever darkens by more than the depth.
+    #[test]
+    fn cloud_shadows_are_perceptible_in_motion() {
+        const { assert!(CLOUD_DEPTH <= 0.18) };
+        let art = committed_art();
+        let (mut moved, mut n) = (0, 0);
+        for i in 0..2000 {
+            let (x, y) = (i as f32 * 0.53 % 120.0, i as f32 * 0.29 % 110.0);
+            let k: Vec<f32> = [0.0, 40.0, 80.0, 120.0]
+                .iter()
+                .map(|&t| cloud(&art.noise, x, y, t))
+                .collect();
+            let (lo, hi) = k
+                .iter()
+                .fold((1.0f32, 0.0f32), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(1.0 - lo / hi <= CLOUD_DEPTH + 1e-6);
+            moved += usize::from(1.0 - lo / hi >= 0.08);
+            n += 1;
+        }
+        let share = moved as f32 / n as f32;
+        assert!(
+            share > 0.2,
+            "{share} of the ground changes by 8% over the strip"
+        );
+    }
+
     /// The grade is gentle: black stays black, white stays white in the
     /// middle of the window, mid-tones gain a little colour, and the
     /// corners darken by the vignette at most.
@@ -397,6 +587,121 @@ mod tests {
         assert_eq!(edge_fade(n, 5.0, 15.0, 10.0, 10.0), 0.0);
     }
 
+    /// A sprite fades into the haze as the ground does: not at all with
+    /// no fog or in the open, as much as the ground at its foot, softly
+    /// where the ground behind it was never seen, and never all the way.
+    #[test]
+    fn sprites_fade_into_the_haze_as_the_ground_at_their_foot() {
+        use crate::fog::FogLights;
+        let art = committed_art();
+        let n = &art.noise;
+        // A tree's box standing on tile (4, 4).
+        let (fx, fy) = crate::iso::project(4.5, 4.5, 0.0);
+        let rect = (fx - 20.0, fy - 70.0, 40.0, 72.0);
+        assert_eq!(sprite_fog(n, None, rect, 1.0), SpriteFog::CLEAR);
+        let lit = FogLights::lit(10, 10);
+        let clear = sprite_fog(n, Some(&lit), rect, 1.0);
+        assert_eq!((clear.corners, clear.foot), ([255; 4], 255));
+        for (u, v) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
+            assert_eq!(clear.veil(u, v, 30.0), 1.0);
+        }
+        // All around it never seen: as faded as a sprite gets.
+        let mut fog = sim::Fog::new(10, 10);
+        fog.see(4, 4);
+        let lone = sprite_fog(n, Some(&FogLights::from_fog(&fog)), rect, 1.0);
+        assert!(lone.foot < 40, "{lone:?}");
+        assert_eq!(lone.veil(0.5, 1.0, 0.0), SPRITE_VEIL_MIN);
+        // Known ground in front, never seen behind (the top of the
+        // window): its foot shows, its top is softened toward the haze but
+        // still shows more than the haze's share.
+        let mut fog = sim::Fog::new(10, 10);
+        for y in 0..10 {
+            for x in 0..10 {
+                if x + y >= 6 {
+                    fog.see(x, y);
+                }
+            }
+        }
+        let back = sprite_fog(n, Some(&FogLights::from_fog(&fog)), rect, 1.0);
+        assert_eq!(back.foot, 255, "{back:?}");
+        let (top, bottom) = (back.veil(0.5, 0.0, 72.0), back.veil(0.5, 1.0, 0.0));
+        assert!(bottom > 0.99 && top < 0.9, "{top} {bottom}");
+        assert!(top >= 1.0 - SPRITE_VEIL_SOFT - 1e-6, "{top}");
+        // Always within its bounds, never more than its foot shows.
+        for f in [lone, back] {
+            for i in 0..=10 {
+                let t = i as f32 / 10.0;
+                let k = f.veil(t, 1.0 - t, 72.0 * t);
+                assert!((SPRITE_VEIL_MIN..=1.0).contains(&k), "{k}");
+                assert!(k <= (f32::from(f.foot) / 255.0).max(SPRITE_VEIL_MIN) + 1e-6);
+            }
+        }
+        // The GPU's words carry it all.
+        let [a, b] = back.pack();
+        assert_eq!(a.to_le_bytes(), back.corners);
+        assert_eq!(
+            b.to_le_bytes(),
+            [back.haze[0], back.haze[1], back.haze[2], back.foot]
+        );
+    }
+
+    /// Zoomed out, the haze's mottle is calmer (`HAZE_CALM`), so it does
+    /// not crowd the window like a storm; at zoom 1 and in, all of it.
+    #[test]
+    fn the_haze_calms_zoomed_out() {
+        let art = committed_art();
+        assert_eq!(haze_contrast(0.5), HAZE_CALM);
+        assert_eq!(haze_contrast(1.0), 1.0);
+        assert_eq!(haze_contrast(3.0), 1.0);
+        assert!(haze_contrast(0.75) > HAZE_CALM && haze_contrast(0.75) < 1.0);
+        let spread = |contrast: f32| {
+            let (mut lo, mut hi) = (1.0f32, 0.0f32);
+            for i in 0..4000 {
+                let (x, y) = (i as f32 * 0.31 % 90.0, i as f32 * 0.17 % 70.0);
+                let l = luma(haze(&art.noise, x, y, contrast));
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+            hi - lo
+        };
+        let (calm, full) = (spread(haze_contrast(0.5)), spread(1.0));
+        assert!(calm <= full * (HAZE_CALM + 0.02), "{calm} vs {full}");
+        // About the same middle, so the haze is the same colour, quieter.
+        let mid = |c: f32| luma(haze(&art.noise, 10.0, 20.0, c));
+        assert!((mid(0.0) - luma(mix3(HAZE_DARK, HAZE_LIGHT, 0.5))).abs() < 1e-6);
+    }
+
+    /// A glint is a few screen pixels across at every zoom: zoomed in, the
+    /// noise is read finer so it does not swell with the water.
+    #[test]
+    fn glints_stay_small_on_screen_zoomed_in() {
+        let art = committed_art();
+        // Mean run of lit pixels along window rows, at zoom level `z`:
+        // a window pixel to the right is 1/64/z of a tile along x, back
+        // along y.
+        let run = |z: f32| {
+            let (mut lit, mut runs) = (0usize, 0usize);
+            for row in 0..60 {
+                let (x0, y0) = (row as f32 * 0.37, 3.0 + row as f32 * 0.29);
+                let mut on = false;
+                for t in 0..(4000.0 * z) as usize {
+                    let d = t as f32 / (64.0 * z);
+                    let g = glint(&art.noise, x0 + d, y0 - d, 2.0, 1.0, z) > 0.05;
+                    lit += usize::from(g);
+                    runs += usize::from(g && !on);
+                    on = g;
+                }
+            }
+            lit as f32 / runs.max(1) as f32
+        };
+        let one = run(1.0);
+        assert!(one > 1.0, "{one}");
+        for z in [2.0, 3.0] {
+            let r = run(z);
+            assert!(r < one * 1.4, "zoom {z}: runs of {r} px against {one}");
+        }
+    }
+
     #[test]
     fn glints_are_sparse_and_only_on_deep_water() {
         let art = committed_art();
@@ -404,8 +709,8 @@ mod tests {
         let mut lit = 0;
         for i in 0..10_000 {
             let (x, y) = (i as f32 * 0.0137 % 20.0, i as f32 * 0.0291 % 17.0);
-            assert_eq!(glint(n, x, y, 1.0, 0.0), 0.0);
-            let g = glint(n, x, y, 1.0, 1.0);
+            assert_eq!(glint(n, x, y, 1.0, 0.0, 1.0), 0.0);
+            let g = glint(n, x, y, 1.0, 1.0, 1.0);
             assert!((0.0..=GLINT_MAX).contains(&g));
             lit += usize::from(g > 0.05);
         }

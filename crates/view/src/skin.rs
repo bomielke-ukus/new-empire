@@ -820,6 +820,79 @@ pub const PORTRAIT_H: f32 = 22.0;
 pub const BIG_H: f32 = 26.0;
 /// The frame index of a command button's picture.
 pub const BIG: u8 = 1;
+/// The selection panel's portrait (`docs/look/ui.md`): the whole
+/// figure or building, at most this tall, HUD px...
+pub const PANEL_H: f32 = 50.0;
+/// ...and this wide.
+pub const PANEL_W: f32 = 60.0;
+/// The frame index of the selection panel's portrait.
+pub const PANEL: u8 = 2;
+/// The frame index of the small picture cropped as a command button's
+/// ([`crop_box`]): [`PORTRAIT_H`] tall at most and 26 HUD px wide, for a
+/// button too narrow for the big one and the panel's chips.
+pub const SMALL_CROP: u8 = 3;
+
+/// The part of a unit's frame a command button shows
+/// (`docs/look/ui.md`), as a box in the frame's px: a figure on foot from
+/// the top of its head (the first row near its anchor wider than a
+/// spear's shaft) down to about its waist, a rider and the horse's
+/// shoulders, as wide as the button's picture is for that height, over
+/// its anchor. A building, a ship or an engine of war is shown whole
+/// (`None`).
+pub fn crop_box(src: &Source) -> Option<(u32, u32, u32, u32)> {
+    use sim::kinds::Class;
+    let depth = match sim::kinds::info(src.kind).class {
+        Class::Villager | Class::Infantry | Class::Ranged | Class::Other => 0.56,
+        Class::Cavalry => 0.6,
+        _ => return None,
+    };
+    if !sim::kinds::info(src.kind).mobile {
+        return None;
+    }
+    let solid = |x: u32, y: u32| src.rgba[((y * src.w + x) * 4 + 3) as usize] > 160;
+    let (ax, ay) = (
+        (src.anchor.0.max(0) as u32).min(src.w.saturating_sub(1)),
+        (src.anchor.1.max(0) as u32).min(src.h),
+    );
+    // The figure's top: the first row with any of it near the anchor.
+    let top = (0..ay).find(|&y| (0..src.w).any(|x| solid(x, y)))?;
+    let tall = (ay - top) as f32;
+    if tall < 8.0 {
+        return None;
+    }
+    // Its head: the first row whose run of solid px about the middle of
+    // the figure is wider than a shaft.
+    let near = (tall * 0.3) as u32;
+    let (lo, hi) = (ax.saturating_sub(near), (ax + near).min(src.w - 1));
+    let shaft = (tall * 0.09).max(3.0) as u32;
+    let head = (top..ay)
+        .find(|&y| (lo..=hi).filter(|&x| solid(x, y)).count() as u32 > shaft)
+        .unwrap_or(top);
+    let h = (tall - (head - top) as f32) * depth;
+    let w = h * (36.0 / BIG_H);
+    // Centred over the figure's middle in the rows kept.
+    let (y0, y1) = (
+        head.saturating_sub(1),
+        ((head as f32 + h) as u32).min(src.h),
+    );
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in y0..y1 {
+        for x in lo..=hi {
+            if solid(x, y) {
+                sum += x as u64;
+                n += 1;
+            }
+        }
+    }
+    let cx = if n > 0 {
+        sum as f32 / n as f32
+    } else {
+        ax as f32
+    };
+    let x0 = (cx - w / 2.0).max(0.0) as u32;
+    let x1 = ((cx + w / 2.0) as u32).min(src.w);
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
 
 /// A shape drawn into a dedicated icon: a convex polygon in a 24 x 16
 /// unit square, filled and edged.
@@ -966,6 +1039,8 @@ pub struct Source {
     pub w: u32,
     /// Size.
     pub h: u32,
+    /// Where it stands on the ground, px from its top left.
+    pub anchor: (i16, i16),
     /// RGBA8, straight alpha.
     pub rgba: Vec<u8>,
     /// The owner's colour.
@@ -988,16 +1063,45 @@ pub fn source_kinds() -> Vec<KindId> {
 /// aspect kept, colour averaged by coverage, the mask with it; trimmed of
 /// the shadow on the ground (nearly black and see-through).
 fn shrink(src: &Source, key: (KindId, u8), tw: u32, th: u32) -> SkinFrame {
-    // Trim to what is drawn and not shadow.
-    let solid = |x: u32, y: u32| {
-        let i = ((y * src.w + x) * 4) as usize;
-        let p = &src.rgba[i..i + 4];
-        p[3] > 160 || (p[3] > 24 && (p[0] as u32 + p[1] as u32 + p[2] as u32) > 60)
-    };
+    shrink_in(src, key, tw, th, None)
+}
+
+/// [`shrink`], of only the part of `src` inside `clip` (px, `(x0, y0,
+/// x1, y1)`) if given.
+fn shrink_in(
+    src: &Source,
+    key: (KindId, u8),
+    tw: u32,
+    th: u32,
+    clip: Option<(u32, u32, u32, u32)>,
+) -> SkinFrame {
+    let solid = solid_mask(src);
+    shrink_box(src, &solid, trim(src, &solid, clip), key, tw, th)
+}
+
+/// Which of `src`'s px are drawn and not shadow: what a picture is
+/// trimmed to.
+fn solid_mask(src: &Source) -> Vec<bool> {
+    src.rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3] > 160 || (p[3] > 24 && (p[0] as u32 + p[1] as u32 + p[2] as u32) > 60))
+        .collect()
+}
+
+/// The box (`(x0, y0, x1, y1)`, px) of `src`'s `solid` px inside `clip`,
+/// if any.
+fn trim(
+    src: &Source,
+    solid: &[bool],
+    clip: Option<(u32, u32, u32, u32)>,
+) -> Option<(u32, u32, u32, u32)> {
+    let (cx0, cy0, cx1, cy1) = clip.unwrap_or((0, 0, src.w, src.h));
     let (mut x0, mut y0, mut x1, mut y1) = (src.w, src.h, 0, 0);
-    for y in 0..src.h {
-        for x in 0..src.w {
-            if solid(x, y) {
+    for y in cy0..cy1.min(src.h) {
+        for x in cx0..cx1.min(src.w) {
+            if solid[(y * src.w + x) as usize] {
                 x0 = x0.min(x);
                 y0 = y0.min(y);
                 x1 = x1.max(x + 1);
@@ -1005,9 +1109,23 @@ fn shrink(src: &Source, key: (KindId, u8), tw: u32, th: u32) -> SkinFrame {
             }
         }
     }
-    if x1 <= x0 || y1 <= y0 {
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+/// [`shrink_in`] with the `solid` px and the box trimmed to them worked
+/// out already, so a source shrunk to several sizes is scanned once.
+fn shrink_box(
+    src: &Source,
+    solid: &[bool],
+    bbox: Option<(u32, u32, u32, u32)>,
+    key: (KindId, u8),
+    tw: u32,
+    th: u32,
+) -> SkinFrame {
+    let solid = |x: u32, y: u32| solid[(y * src.w + x) as usize];
+    let Some((x0, y0, x1, y1)) = bbox else {
         return SkinFrame::new(key.0, key.1, 0, 1, 1);
-    }
+    };
     let (sw, sh) = ((x1 - x0) as f32, (y1 - y0) as f32);
     let k = (tw as f32 / sw).min(th as f32 / sh);
     let (dw, dh) = (
@@ -1098,6 +1216,17 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
             }
         }
     }
+    // Each source's drawn px, and the boxes its portraits are trimmed to,
+    // whole and cropped (`crop_box`), worked out once for every size.
+    let trimmed: Vec<_> = sources
+        .iter()
+        .map(|src| {
+            let solid = solid_mask(src);
+            let whole = trim(src, &solid, None);
+            let cropped = trim(src, &solid, crop_box(src));
+            (solid, whole, cropped)
+        })
+        .collect();
     // Boxes and shadows.
     for (bi, &s) in BUCKETS.iter().enumerate() {
         for style in Style::ALL {
@@ -1132,18 +1261,21 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
                 ));
             }
         }
-        for src in sources {
+        for (src, (solid, whole, cropped)) in sources.iter().zip(&trimmed) {
+            let key = (PORTRAIT_ID + src.kind, bi as u8);
             let h = (PORTRAIT_H * s).round() as u32;
-            out.push(shrink(src, (PORTRAIT_ID + src.kind, bi as u8), h * 2, h));
+            out.push(shrink_box(src, solid, *whole, key, h * 2, h));
             let hb = (BIG_H * s).round() as u32;
-            let mut big = shrink(
-                src,
-                (PORTRAIT_ID + src.kind, bi as u8),
-                (36.0 * s).round() as u32,
-                hb,
-            );
+            let mut big = shrink_box(src, solid, *cropped, key, (36.0 * s).round() as u32, hb);
             big.index = BIG;
             out.push(big);
+            let (pw, ph) = ((PANEL_W * s).round() as u32, (PANEL_H * s).round() as u32);
+            let mut panel = shrink_box(src, solid, *whole, key, pw, ph);
+            panel.index = PANEL;
+            out.push(panel);
+            let mut small = shrink_box(src, solid, *cropped, key, (26.0 * s).round() as u32, h);
+            small.index = SMALL_CROP;
+            out.push(small);
         }
     }
     // Flat colours.
@@ -1458,6 +1590,56 @@ mod tests {
         }
     }
 
+    /// A train button's picture of a unit is its head and shoulders
+    /// (`docs/look/ui.md`): the crop starts at the head, not at the tip of
+    /// a spear held above it, keeps about the upper half of the figure,
+    /// sits over the figure, and has the button picture's shape; a
+    /// building is shown whole.
+    #[test]
+    fn a_units_button_picture_is_its_head_and_shoulders() {
+        // A figure 40 px tall standing at (20, 50): a spear's shaft from
+        // y 2, a head 8 wide from y 10, a body 14 wide below.
+        let (w, h) = (40u32, 56u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let mut put = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&[120, 90, 60, 255]);
+        };
+        for y in 2..50 {
+            put(27, y);
+        }
+        for y in 10..18 {
+            for x in 16..24 {
+                put(x, y);
+            }
+        }
+        for y in 18..50 {
+            for x in 13..27 {
+                put(x, y);
+            }
+        }
+        let src = Source {
+            kind: sim::kinds::SPEARMAN,
+            w,
+            h,
+            anchor: (20, 50),
+            rgba,
+            mask: vec![0; (w * h) as usize],
+        };
+        let (x0, y0, x1, y1) = crop_box(&src).expect("a figure is cropped");
+        assert!((9..=10).contains(&y0), "from the head: {y0}");
+        let kept = (y1 - y0) as f32 / 40.0;
+        assert!((0.4..0.65).contains(&kept), "the upper half: {kept}");
+        let aspect = (x1 - x0) as f32 / (y1 - y0) as f32;
+        assert!((aspect - 36.0 / BIG_H).abs() < 0.2, "{aspect}");
+        assert!(x0 < 16 && x1 > 24, "over the head: {x0}..{x1}");
+        let house = Source {
+            kind: sim::kinds::HOUSE,
+            ..src
+        };
+        assert_eq!(crop_box(&house), None);
+    }
+
     /// Stone and gold are drawn icons, not the mines' art: at every icon
     /// scale they are blocks and ingots, opaque in the middle, clear at
     /// the corners and not the mines' frame.
@@ -1467,6 +1649,7 @@ mod tests {
             kind,
             w: 8,
             h: 8,
+            anchor: (4, 8),
             rgba: vec![255; 8 * 8 * 4],
             mask: vec![0; 64],
         };

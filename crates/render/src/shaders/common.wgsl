@@ -3,7 +3,8 @@
 struct Camera {
     // focus.x, focus.y, zoom, the clock (seconds)
     c0: vec4<f32>,
-    // viewport.w, viewport.h, unused, unused
+    // viewport.w, viewport.h, the zoom level (the player's, display scale
+    // aside), unused
     c1: vec4<f32>,
     // the atmosphere (1 on, 0 off), the map's width and height in tiles,
     // unused

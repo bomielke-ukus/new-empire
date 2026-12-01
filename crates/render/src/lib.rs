@@ -44,6 +44,9 @@ struct SpriteGpu {
     rect: [f32; 4],
     uv: [f32; 4],
     misc: [u32; 4],
+    /// In the atmosphere, the fog on a world sprite
+    /// (`view::atmosphere::SpriteFog::pack`).
+    fog: [u32; 2],
 }
 
 #[repr(C)]
@@ -115,6 +118,9 @@ pub struct Renderer {
     noise: Vec<u8>,
     /// The map's size in tiles, for the backdrop.
     map_size: (f32, f32),
+    /// The fog's lights as last uploaded, kept on the CPU for the fog on
+    /// the sprites (`view::atmosphere::sprite_fog`).
+    fog_lights: Option<FogLights>,
     /// Clear colour.
     pub clear: wgpu::Color,
 }
@@ -349,6 +355,18 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // The map's relief (`view::terrain::Relief`), for the
+                // backdrop past its edge.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -478,7 +496,7 @@ impl Renderer {
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<SpriteGpu>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x4, 3 => Uint32x2],
                 }],
                 compilation_options: Default::default(),
             },
@@ -567,6 +585,7 @@ impl Renderer {
             ground: None,
             time: 0.0,
             atmosphere: false,
+            fog_lights: None,
             noise: Vec::new(),
             map_size: (1.0, 1.0),
             clear: wgpu::Color {
@@ -706,7 +725,13 @@ impl Renderer {
             height: 1,
             types: vec![0],
         };
-        let bind_group = self.ground_bind_group(device, queue, &textures, &noise, &sampler, &types);
+        let relief = view::terrain::Relief {
+            width: 1,
+            height: 1,
+            corners: vec![[0, view::terrain::SHADE_ONE as u8]],
+        };
+        let bind_group =
+            self.ground_bind_group(device, queue, &textures, &noise, &sampler, &types, &relief);
         self.ground = Some(GroundGpu {
             textures,
             noise,
@@ -715,7 +740,8 @@ impl Renderer {
         });
     }
 
-    /// The ground's bind group for a map's types.
+    /// The ground's bind group for a map's types and relief.
+    #[allow(clippy::too_many_arguments)]
     fn ground_bind_group(
         &self,
         device: &wgpu::Device,
@@ -724,7 +750,30 @@ impl Renderer {
         noise: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
         types: &TypeMap,
+        relief: &view::terrain::Relief,
     ) -> wgpu::BindGroup {
+        let relief_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ground relief"),
+            size: wgpu::Extent3d {
+                width: relief.width,
+                height: relief.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        write_texture(
+            queue,
+            &relief_tex,
+            relief.corners.as_flattened(),
+            relief.width,
+            relief.height,
+            2,
+        );
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ground types"),
             size: wgpu::Extent3d {
@@ -762,6 +811,12 @@ impl Renderer {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        &relief_tex.create_view(&Default::default()),
+                    ),
+                },
             ],
         })
     }
@@ -780,6 +835,7 @@ impl Renderer {
         if self.ground.is_some() {
             self.upload_terrain(device, &view::terrain::build_all_textured(map));
             let types = TypeMap::from_map(map);
+            let relief = view::terrain::Relief::from_map(map);
             if let Some(g) = &self.ground {
                 let bg = self.ground_bind_group(
                     device,
@@ -788,6 +844,7 @@ impl Renderer {
                     &g.noise,
                     &g.sampler,
                     &types,
+                    &relief,
                 );
                 if let Some(g) = &mut self.ground {
                     g.bind_group = bg;
@@ -826,6 +883,10 @@ impl Renderer {
 
     /// Uploads the fog light per tile corner for the frames that follow.
     pub fn upload_fog(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, lights: &FogLights) {
+        match &mut self.fog_lights {
+            Some(kept) => kept.clone_from(lights),
+            None => self.fog_lights = Some(lights.clone()),
+        }
         if self.fog.2 != lights.width || self.fog.3 != lights.height {
             self.fog = fog_texture(device, queue, &self.fog_bgl, lights);
         } else {
@@ -903,7 +964,7 @@ impl Renderer {
             self.time,
             u[3],
             u[4],
-            0.0,
+            camera.zoom_level(),
             0.0,
             if atmo { 1.0 } else { 0.0 },
             mw,
@@ -914,7 +975,8 @@ impl Renderer {
 
         // Sprites: cull to the view, then upload.
         let visible = camera.visible_rect();
-        let (noise, time) = (&self.noise, self.time);
+        let (noise, time, lights) = (&self.noise, self.time, self.fog_lights.as_ref());
+        let world_atmo = |s: &view::SpriteInstance| atmo && !s.screen;
         let to_gpu = |s: &view::SpriteInstance| SpriteGpu {
             rect: [s.x, s.y, s.w, s.h],
             uv: [s.u as f32, s.v as f32, s.uw as f32, s.vh as f32],
@@ -924,14 +986,20 @@ impl Renderer {
             misc: [
                 s.row as u32,
                 s.flip as u32 | (s.page as u32) << 1,
-                if s.screen || !atmo {
-                    s.screen as u32
-                } else {
+                if world_atmo(s) {
                     let rect = (s.x, s.y, s.w, s.h);
                     u32::from(view::atmosphere::sprite_cloud(noise, rect, s.light, time)) << 8
+                } else {
+                    s.screen as u32
                 },
                 s.light as u32,
             ],
+            fog: if world_atmo(s) {
+                let rect = (s.x, s.y, s.w, s.h);
+                view::atmosphere::sprite_fog(noise, lights, rect, camera.zoom_level()).pack()
+            } else {
+                [0; 2]
+            },
         };
         let gpu: Vec<SpriteGpu> = scene
             .sprites
@@ -1341,7 +1409,7 @@ mod tests {
     #[test]
     fn the_shaders_atmosphere_is_the_views() {
         use view::atmosphere as a;
-        let src = format!("{COMMON}\n{GROUND}");
+        let src = format!("{COMMON}\n{GROUND}\n{SPRITES}");
         let scalar = |name: &str| -> f32 {
             let line = src
                 .lines()
@@ -1392,6 +1460,11 @@ mod tests {
             ("GRADE_SATURATION", a::GRADE_SATURATION),
             ("VIGNETTE", a::VIGNETTE),
             ("EDGE_FADE", a::EDGE_FADE),
+            ("SPRITE_VEIL_MIN", a::SPRITE_VEIL_MIN),
+            ("SPRITE_VEIL_SOFT", a::SPRITE_VEIL_SOFT),
+            ("SPRITE_VEIL_RISE", a::SPRITE_VEIL_RISE),
+            ("HAZE_CALM", a::HAZE_CALM),
+            ("MAX_LIFT", f32::from(sim::MAX_ELEVATION)),
         ] {
             assert_eq!(scalar(name), want, "{name}");
         }
@@ -1404,7 +1477,7 @@ mod tests {
 
     #[test]
     fn gpu_structs_match_vertex_layouts() {
-        assert_eq!(std::mem::size_of::<SpriteGpu>(), 48);
+        assert_eq!(std::mem::size_of::<SpriteGpu>(), 56);
         assert_eq!(std::mem::size_of::<UiVertex>(), 16);
         assert_eq!(std::mem::size_of::<TerrainVertex>(), 20);
     }

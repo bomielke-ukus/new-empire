@@ -3,7 +3,7 @@
 //!         [--zoom 0.5|1|1.5|2] [--width W] [--height H]
 //!         [--at X,Y | --start P] [--out frame.png] [--minimap mini.png] [--atlas atlas.png]
 //!         [--scenario gather|build|stages|ages|army|battle|phalanx|siege|walls|scout|town|burning]
-//!         [--civ NAME] [--enemy-civ NAME] [--select N] [--select-tc 1] [--select-kind NAME] [--hud 1] [--symbols off|selected|always]
+//!         [--civ NAME] [--enemy-civ NAME] [--age stone|tool|bronze|iron] [--select N] [--select-tc 1] [--select-kind NAME] [--hud 1] [--symbols off|selected|always]
 //!         [--ghost house|store|<kind>] [--sweep MS] [--hover X,Y] [--assets DIR]
 //!         [--replay FILE] (render at --ticks, or at the end if omitted)
 //!         [--dpi N] [--ui-scale N] [--controls 1] [--fog 0] [--look 1] [--time SECS] [--atmo 0]
@@ -36,6 +36,9 @@
 //! (`docs/look/buildings.md`, "Memory"). `--scenario town` lays out one of
 //! every building, finished, for player 0 on a drawn map with a shore:
 //! `--look 1 --fog 0 --zoom 1 --width 1600 --height 900` shows it whole.
+//! `--age` sets the town's age (the Iron Age by default) and leaves out
+//! what that age cannot build yet, so `--age stone` is a Stone Age town in
+//! the buildings' early looks (`docs/look/buildings.md`, "Which look").
 //! `--scenario burning` is the town with some of its buildings hurt, by
 //! axemen of player 1's set on them and taken away again, so the new art's
 //! fires show (`docs/look/buildings.md`, "Smoke, flags and fire"); `--time`
@@ -116,6 +119,21 @@ struct Args {
     civ: Option<sim::Civ>,
     /// Player 1's (`--enemy-civ`).
     enemy_civ: Option<sim::Civ>,
+    /// The town's age (`--age`, `--scenario town`): the Iron Age if none.
+    age: Option<sim::Age>,
+}
+
+/// An age by its first word (`stone`, `tool`, `bronze`, `iron`), any case.
+fn age_named(name: &str) -> Result<sim::Age, String> {
+    (0..4)
+        .map(sim::Age::from_index)
+        .find(|age| {
+            age.name()
+                .split(' ')
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case(name))
+        })
+        .ok_or_else(|| format!("--age: stone, tool, bronze or iron, not {name}"))
 }
 
 /// A civilisation by its name in `sim::civs`, any case.
@@ -190,6 +208,7 @@ fn parse() -> Result<Args, String> {
         map: sim::MapKind::Inland,
         civ: None,
         enemy_civ: None,
+        age: None,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -271,6 +290,7 @@ fn parse() -> Result<Args, String> {
             "--difficulty" => a.difficulty = Some(val.clone()),
             "--civ" => a.civ = Some(civ_named(key, val)?),
             "--enemy-civ" => a.enemy_civ = Some(civ_named(key, val)?),
+            "--age" => a.age = Some(age_named(val)?),
             _ => return Err(format!("unknown flag {key}")),
         }
         i += 2;
@@ -331,9 +351,19 @@ fn draw_ground(
             let types = view::ground::TypeMap::from_map(map);
             let ground = view::ground::Ground { art, types: &types };
             if atmo {
-                raster::draw_backdrop(img, cam, lights, ground, time);
+                let relief = view::terrain::Relief::from_map(map);
+                raster::draw_ground_in_atmosphere(
+                    img,
+                    cam,
+                    &chunks,
+                    lights,
+                    ground,
+                    Some(&relief),
+                    time,
+                );
+            } else {
+                raster::draw_ground_with(img, cam, &chunks, lights, ground, time, false);
             }
-            raster::draw_ground_with(img, cam, &chunks, lights, ground, time, atmo);
         }
         None => {
             let chunks = view::terrain::build_all(map);
@@ -347,10 +377,12 @@ fn draw_ground(
 fn atmosphere<'a>(
     a: &Args,
     art: Option<&'a view::ground::GroundArt>,
+    fog: Option<&'a FogLights>,
 ) -> Option<raster::Atmosphere<'a>> {
     art.filter(|_| a.atmo).map(|art| raster::Atmosphere {
         noise: &art.noise,
         time: a.time,
+        fog,
     })
 }
 
@@ -590,7 +622,7 @@ fn render_screen(a: &Args, name: &str) -> Result<(), String> {
             None,
             Some(&cam),
         );
-        let atmo = atmosphere(a, art.as_ref());
+        let atmo = atmosphere(a, art.as_ref(), None);
         raster::draw_sprites_with(&mut img, &cam, &atlas, &palette, &scene.sprites, atmo);
     }
     let cam = Camera::new(1, 1, (a.width as f32, a.height as f32));
@@ -982,7 +1014,7 @@ fn run() -> Result<(), String> {
         a.atmo,
     );
     let palette = view::palette::texture();
-    let atmo = atmosphere(&a, art.as_ref());
+    let atmo = atmosphere(&a, art.as_ref(), lights.as_ref());
     raster::draw_sprites_with(&mut img, &cam, &atlas, &palette, &scene.sprites, atmo);
     raster::draw_sprites(&mut img, &cam, &atlas, &palette, &scene.ui);
     if a.hud {
@@ -991,9 +1023,10 @@ fn run() -> Result<(), String> {
         let rect =
             MinimapRect::bottom_right((a.width as f32, a.height as f32), 256.0 * s, 16.0 * s);
         let marks = feedback.minimap_marks(&sim, viewer);
+        // With the new look's skin, in the haze's blue, edged in bronze.
         raster::draw_minimap(
             &mut img,
-            &Minimap::render_marked(&sim, viewer, &marks),
+            &Minimap::render_marked_in(&sim, viewer, &marks, a.look),
             rect,
         );
     }
@@ -1127,6 +1160,7 @@ fn burn(sim: &mut sim::Simulation) -> Result<(), String> {
 /// pick their civilisations, so their architectures.
 fn town(a: &Args) -> Result<sim::Scenario, String> {
     use sim::scenario::{Control, DrawnMap, Goal, Objective, Placement, ScenarioMap, Side};
+    let age = a.age.unwrap_or(sim::Age::Iron);
     const SIZE: i32 = 72;
     /// Where the sea begins: tiles with `x - y` at least this.
     const SHORE: i32 = 14;
@@ -1152,6 +1186,10 @@ fn town(a: &Args) -> Result<sim::Scenario, String> {
     let mut put = |kind: &str, owner: u8, at: (i32, i32), count: u16| -> Result<(), String> {
         let id = kinds::by_name(kind).ok_or_else(|| format!("town: no kind {kind}"))?;
         let info = kinds::info(id);
+        if info.age > age {
+            // Not yet: the town as it can be in its age.
+            return Ok(());
+        }
         if !info.mobile {
             // The footprint as the sim lays it from its anchor
             // (`sim::nav::building_centre`): on its own ground, the Dock's
@@ -1237,7 +1275,7 @@ fn town(a: &Args) -> Result<sim::Scenario, String> {
         name: name.into(),
         control,
         civ,
-        age: sim::Age::Iron,
+        age,
         stockpile: sim::DEFAULT_STOCKPILE,
         techs: Vec::new(),
         start: None,
@@ -2016,5 +2054,19 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_age_is_named_by_its_first_word() {
+        assert_eq!(age_named("stone"), Ok(sim::Age::Stone));
+        assert_eq!(age_named("Tool"), Ok(sim::Age::Tool));
+        assert_eq!(age_named("BRONZE"), Ok(sim::Age::Bronze));
+        assert_eq!(age_named("iron"), Ok(sim::Age::Iron));
+        assert!(age_named("age").is_err() && age_named("").is_err());
     }
 }

@@ -131,6 +131,19 @@ pub const TREE_JITTER: f32 = 0.16;
 /// `AGE_VARIANT_BASE + (architecture * 4 + age) * 500 + kind`, below the
 /// UI's ids. See [`Atlas::variant`].
 pub const AGE_VARIANT_BASE: KindId = 50_000;
+/// A kind's early looks (a set named `<kind>[_<arch>]_early`, see
+/// [`EARLY`]) live above this: `EARLY_LOOK_BASE + architecture * 500 +
+/// kind`, below [`AGE_VARIANT_BASE`].
+pub const EARLY_LOOK_BASE: KindId = 48_000;
+/// The age code [`set_target`] gives an early look: a set named
+/// `<kind>[_<arch>]_early` draws the kind before the Bronze Age (the Stone
+/// and Tool Ages), and the set named without an age from the Bronze Age
+/// on (`docs/look/buildings.md`, "Which look"). Not an age index: the
+/// ages are 0 to 3.
+pub const EARLY: u8 = 4;
+/// The first age (by [`sim::Age::index`]) an early look no longer draws:
+/// the Bronze Age.
+pub const EARLY_UNTIL: u8 = 2;
 
 /// The colour text is drawn in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -452,13 +465,25 @@ impl Atlas {
     /// colour set named for an age (`temple_iron`) wins from that age on,
     /// as an indexed one does. A kind whose colour sets lack the first
     /// architecture's first age falls back to its first colour set.
+    ///
+    /// Before the Bronze Age an architecture's early look
+    /// (`house_egyptian_early`, [`EARLY`]) stands in for its set named
+    /// without an age, so a Stone Age town is humble and grows up with its
+    /// owner; a set named for the Tool Age would still win in that age.
     pub fn variant(&self, kind: KindId, age: u8, arch: u8) -> KindId {
+        let early = |a: u8| {
+            (age < EARLY_UNTIL)
+                .then(|| self.variants.get(&(kind, EARLY, a)).copied())
+                .flatten()
+        };
         // The architecture's own look, of the latest age it has one for;
         // without one, the first set's.
         if arch > 0 {
-            if let Some(id) = (0..=age)
+            if let Some(id) = (1..=age)
                 .rev()
                 .find_map(|a| self.variants.get(&(kind, a, arch)).copied())
+                .or_else(|| early(arch))
+                .or_else(|| self.variants.get(&(kind, 0, arch)).copied())
             {
                 return id;
             }
@@ -466,6 +491,7 @@ impl Atlas {
         (1..=age)
             .rev()
             .find_map(|a| self.variants.get(&(kind, a, 0)).copied())
+            .or_else(|| early(0))
             .or_else(|| self.stand_ins.get(&kind).copied())
             .unwrap_or(kind)
     }
@@ -1686,6 +1712,7 @@ fn push_skin(colour: &mut Vec<ColourEntry>) {
                 kind,
                 w: e.canvas.w,
                 h: e.canvas.h,
+                anchor: e.canvas.anchor,
                 rgba: e.canvas.rgba.clone(),
                 mask: e.canvas.mask.clone(),
             })
@@ -1766,8 +1793,14 @@ fn pack_colour(atlas: &mut Atlas, mut entries: Vec<ColourEntry>, max_side: u32) 
 }
 
 /// The suffix of a set that draws a kind in a later age, and the age (by
-/// [`sim::Age::index`]).
-const AGE_SUFFIXES: [(&str, u8); 3] = [("_tool", 1), ("_bronze", 2), ("_iron", 3)];
+/// [`sim::Age::index`]); `_early` the kind before the Bronze Age
+/// ([`EARLY`]), which only colour sets have.
+const AGE_SUFFIXES: [(&str, u8); 4] = [
+    ("_tool", 1),
+    ("_bronze", 2),
+    ("_iron", 3),
+    ("_early", EARLY),
+];
 
 /// The suffix of a set that draws a kind in an architecture other than the
 /// first, and the architecture (by [`arch_index`]). The first, the Greek,
@@ -2152,7 +2185,9 @@ pub fn worth_decoding(sets: &[(&str, bool)], loadout: Loadout) -> Vec<bool> {
 /// the set's name: `house` is the house as built in the Stone Age, and in
 /// any later age without a set of its own; `house_tool`, `house_bronze` and
 /// `house_iron` are the house in the three ages after it;
-/// `house_egyptian` and `house_egyptian_bronze` are the Egyptian's.
+/// `house_egyptian` and `house_egyptian_bronze` are the Egyptian's;
+/// `house_early` and `house_egyptian_early` are the looks before the
+/// Bronze Age (age [`EARLY`]).
 pub fn set_target(name: &str) -> Option<(KindId, u8, u8)> {
     let (rest, age) = AGE_SUFFIXES
         .iter()
@@ -2403,10 +2438,13 @@ pub fn variant_id(kind: KindId, age: u8) -> KindId {
     look_id(kind, age, 0)
 }
 
-/// The id the frames of `kind` in an age and an architecture are filed
-/// under.
+/// The id the frames of `kind` in an age (or [`EARLY`]) and an
+/// architecture are filed under.
 pub fn look_id(kind: KindId, age: u8, arch: u8) -> KindId {
-    debug_assert!(kind < 500 && age < 4 && arch < 4);
+    debug_assert!(kind < 500 && age <= EARLY && arch < 4);
+    if age == EARLY {
+        return EARLY_LOOK_BASE + arch as KindId * 500 + kind;
+    }
     AGE_VARIANT_BASE + (arch as KindId * 4 + age as KindId) * 500 + kind
 }
 
@@ -4035,6 +4073,76 @@ mod tests {
         assert_eq!(a.loaded_sets, old.loaded_sets);
     }
 
+    /// An early look (`docs/look/buildings.md`, "Which look"): a colour set
+    /// named `<kind>[_<arch>]_early` draws the kind for its architecture in
+    /// the Stone and Tool Ages, the set named without an age from the
+    /// Bronze Age on; an architecture without one of its own keeps its own
+    /// set in every age before falling back on the first architecture's
+    /// early look. Frames, stages and rubble are its own.
+    #[test]
+    fn an_early_look_draws_its_kind_before_the_bronze_age() {
+        use crate::sheets::fixture;
+        let mut sheets = vec![
+            fixture::building("rule", "house"),
+            fixture::building("rule", "house_early"),
+            fixture::building("rule", "house_egyptian"),
+            fixture::building("rule", "house_egyptian_early"),
+            fixture::building("rule", "house_asian"),
+            fixture::building("rule", "barracks"),
+        ];
+        let a = Atlas::with_sheets(&sheets);
+        let early = |arch| look_id(kinds::HOUSE, EARLY, arch);
+        for age in 0..4u8 {
+            let before = age < EARLY_UNTIL;
+            let want = |early_look, late| if before { early_look } else { late };
+            assert_eq!(
+                a.variant(kinds::HOUSE, age, 0),
+                want(early(0), kinds::HOUSE),
+                "age {age}"
+            );
+            assert_eq!(
+                a.variant(kinds::HOUSE, age, 1),
+                want(early(1), look_id(kinds::HOUSE, 0, 1)),
+                "age {age}"
+            );
+            // The Asian has a house of its own but no early one: its own.
+            assert_eq!(a.variant(kinds::HOUSE, age, 3), look_id(kinds::HOUSE, 0, 3));
+            // No set at all: the first architecture's, early look and all.
+            assert_eq!(
+                a.variant(kinds::HOUSE, age, 2),
+                want(early(0), kinds::HOUSE)
+            );
+            // A kind without an early look is the same in every age.
+            assert_eq!(a.variant(kinds::BARRACKS, age, 0), kinds::BARRACKS);
+        }
+        for arch in [0, 1] {
+            let look = early(arch);
+            assert!((EARLY_LOOK_BASE..AGE_VARIANT_BASE).contains(&look));
+            assert_ne!(a.frame(look, 0).unwrap().0.page & COLOUR_PAGE, 0);
+            assert!(a.stage_frame(look, 2).is_some() && a.own_rubble(look).is_some());
+        }
+        // A set named for the Tool Age still wins in it.
+        sheets.push(fixture::building("rule", "house_tool"));
+        let a = Atlas::with_sheets(&sheets);
+        assert_eq!(a.variant(kinds::HOUSE, 0, 0), early(0));
+        assert_eq!(a.variant(kinds::HOUSE, 1, 0), look_id(kinds::HOUSE, 1, 0));
+        assert_eq!(a.variant(kinds::HOUSE, 1, 1), early(1));
+        // Kept for a match as the architecture's other sets are.
+        let sets = [
+            ("house", true),
+            ("house_early", true),
+            ("house_egyptian", true),
+            ("house_egyptian_early", true),
+            ("house_asian_early", true),
+            ("house_asian", true),
+        ];
+        let two = Loadout::of_civs(&[Some(sim::Civ::Greeks), Some(sim::Civ::Egyptians)]);
+        assert_eq!(
+            worth_decoding(&sets, two),
+            [true, true, true, true, false, false]
+        );
+    }
+
     /// The new units (`docs/look/units.md`): with their colour sets in, a
     /// villager and a hoplite are drawn from them in every age and
     /// architecture (the old `villager_tool`, `hoplite_iron`, ... are left
@@ -4285,6 +4393,14 @@ mod tests {
         assert_eq!(set_target("stone_wall"), Some((kinds::STONE_WALL, 0, 0)));
         assert_eq!(set_target("palace_iron"), None);
         assert_eq!(set_target("iron"), None);
+        // The look before the Bronze Age.
+        assert_eq!(set_target("house_early"), Some((kinds::HOUSE, EARLY, 0)));
+        assert_eq!(
+            set_target("town_center_asian_early"),
+            Some((kinds::TOWN_CENTER, EARLY, 3))
+        );
+        assert_eq!(set_target("house_early_egyptian"), None);
+        assert_eq!(set_target("early"), None);
     }
 
     #[test]

@@ -9,7 +9,8 @@ picks one, and how the art kit makes it).
 Set names are as for the old art: `<kind>` is the first architecture's
 (Greek), `<kind>_egyptian`, `<kind>_mesopotamian`, `<kind>_asian` the
 others; an age suffix (`_tool`, `_bronze`, `_iron`) after the
-architecture's makes a look for that age and later.
+architecture's makes a look for that age and later, and `_early` (colour
+sets only) the look before the Bronze Age (see "Early looks").
 
 With the new art on (`Settings::new_art`, `mapview --look 1`):
 
@@ -24,11 +25,84 @@ With the new art on (`Settings::new_art`, `mapview --look 1`):
 3. A kind with no colour set at all is drawn as before, from its indexed
    sets, ages and architectures included.
 
-Phase 3 makes one look per kind per architecture and no age sets, so a
-building looks the same in every age. An age set added later (`temple_iron`)
-wins from that age on, exactly as the old art's do. With the new art off no
-colour set is loaded and none of this changes anything (tested:
+Phase 3 made one look per kind per architecture, the grand one. An age set
+added later (`temple_iron`) wins from that age on, exactly as the old art's
+do. With the new art off no colour set is loaded and none of this changes
+anything (tested:
 `with_the_new_art_a_kind_with_a_colour_set_never_falls_back_to_old_art`).
+
+### Early looks: the town grows up
+
+The game is progress through the ages, so a town starts humble and steps
+up when it reaches the Bronze Age. Two tiers, so each kind costs one more
+set, not three, and the late sets kept their names and export hashes:
+
+| tier  | ages          | set                              | what |
+|-------|---------------|----------------------------------|------|
+| early | Stone, Tool   | `<kind>[_<arch>]_early`          | humble materials (below) |
+| late  | Bronze, Iron  | `<kind>[_<arch>]` (as before)    | the phase 3 look |
+
+`_early` is an age suffix of its own (`sprites::EARLY`; `set_target` gives
+it age code 4, filed under `EARLY_LOOK_BASE + arch * 500 + kind`). Rule 2
+above becomes, for an owner of architecture A in age G: A's colour set of
+the latest age from Tool up to G; else, below the Bronze Age
+(`EARLY_UNTIL`), A's early set; else A's set without an age; then the same
+three for the first architecture; then the stand-in. So an architecture
+with its own late look but no early one keeps its own look in every age
+(it never borrows the Greek early hut), and a `_tool` set would still win
+in the Tool Age. Tested: `an_early_look_draws_its_kind_before_the_bronze_age`.
+
+The view needs nothing else: the scene asks `Atlas::variant` for every
+building every frame with its owner's age now, so on the age-up every
+building, finished, half built or fallen, switches look at once, under
+the age-up glow; a site's stages and a ruin's rubble are the early or late
+set's own (each set has its stages and rubble), so they follow the look
+the owner's age gives. A building remembered in the fog keeps the age it
+was seen in (`sim::fog::Memory::age`), as before.
+
+Early sets exist for the kinds buildable before the Bronze Age that a
+player sees most (`crates/sim` `kinds.rs`: the Town Center, House,
+Storehouse, Barracks and Dock from the Stone Age, the Farm and Watch Tower
+from the Tool Age); the Archery Range, Stable, Market and Palisade (Tool
+Age) keep their one look. The Egyptian and Mesopotamian farms are already a
+reed-shaded plot on a canal, so they have none: 26 sets.
+
+They are built in modules of their own, `tools/look/greek_early.py`,
+`egyptian_early.py`, `mesopotamian_early.py`, `asian_early.py`, on a shared
+kit `early.py` (thatch courses, conical and hip thatch, wattle, stake
+palisades, daub on fieldstone, rough logs, dyed hides, hide shields,
+stone-tipped spears, clubs). They import the late modules for their props,
+so the late sets' hashes do not change when an early model does. Same
+footprints, classes, `flags: False` main flag poles, smoke points and fire
+counts as the late sets; the same props (the training dummy, weapon racks
+and target in a barracks, timber, stone, sacks and gold in a store, the
+scarecrow in a farm); the player's colour on flags, cloths, hides and
+shields:
+
+| | Greek | Egyptian | Mesopotamian | Asian |
+|-|-|-|-|-|
+| walls | lime-washed daub on fieldstone | plain mudbrick, one house whitewashed | mud plaster, rounded tops; reed | loess daub between timber posts; rammed earth |
+| roofs | steep thatch in courses | palm logs under reed mats, ends showing | arched reed halls (mudhif), reed mats | deep conical and steep hip thatch |
+| town centre | a megaron: long hall, porch on two posts, a second hut, a wattle court with the hearth | a whitewashed two-storey house, a mud wing, beehive granaries, a walled court | a great mudhif beside a mud house, a reed-fenced court, the standard | a long hall on a rammed-earth platform, a round house, the drum and streamers |
+| house | a one-room hut, wattle yard, goat | a palm-log-roofed box, reed shade, bread oven | a reed hut and a mud store, oven | a round house under a cone of thatch, millet rack, pig |
+| barracks | a stake palisade, a thatched shed | a mud-walled yard, reed shade, cowhide shields | a reed hall, a plain mud yard wall | a rammed-earth yard, thatched shed |
+| tower, dock, farm | log tower, log jetty with a dugout, wattle field | palm-trunk tower, log jetty with a papyrus boat | mud tower with a reed top, reed hall over a reed boat | log tower, jetty with a bamboo raft, millet field |
+
+What they cost (`atlas_memory`, sprite textures in MiB, before and after
+the 26 early sets): Greeks only 130.5 to 143.0, Greeks against Egyptians
+175.5 to 198.0, Egyptians against Shang 175.5 to 195.5, the title 138.0 to
+153.0, all four 250.5 to 293.0. They are loaded by the same per-match rule
+as the rest (`Architectures::keeps` by the name's architecture), so a match
+holds only its architectures' early sets. A match holds both tiers of
+every kind, though only one is drawn per side at a time; loading the late
+tier only once a side reaches the Bronze Age (and dropping the early one
+once every side has) would win the 20 MiB back, but needs the app to
+reload the atlas mid-match (`App::ensure_world_art` does so for units
+today). Not done.
+
+`mapview --scenario town --age stone|tool|bronze|iron` lays the town out
+in that age with only what it can build (the Iron Age by default); the
+look golden `look-town-early` is the Greek town in the Tool Age.
 
 ## What a building set holds
 

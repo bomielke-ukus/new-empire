@@ -24,6 +24,11 @@ struct Inst {
     // page (above it), screen-space flag (bit 0; above it in the
     // atmosphere, the cloud's shadow on it out of 255), light out of 255
     @location(2) misc: vec4<u32>,
+    // In the atmosphere, the fog on a world sprite
+    // (`view::atmosphere::SpriteFog::pack`): how far the ground under its
+    // box's four corners rises out of the haze, a byte each; then the haze
+    // at its foot (sRGB bytes) and how far the ground there rises out of it.
+    @location(3) fog: vec2<u32>,
 };
 
 struct VsOut {
@@ -36,6 +41,11 @@ struct VsOut {
     // In the atmosphere, a world sprite's cloud out of 255; 0 for none
     // (the UI, or the atmosphere off).
     @location(5) @interpolate(flat) cloud: u32,
+    // Where the pixel lies across the box, 0 to 1 from its top left.
+    @location(6) local: vec2<f32>,
+    @location(7) @interpolate(flat) fog: vec2<u32>,
+    // Its box's height, world-screen px.
+    @location(8) @interpolate(flat) height: f32,
 };
 
 @vertex
@@ -65,18 +75,49 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     out.opacity = 1.0 - f32(inst.misc.x >> 4u) / 20.0;
     out.light = inst.misc.w;
     out.page = inst.misc.y >> 1u;
+    out.local = c;
+    out.fog = inst.fog;
+    out.height = inst.rect.w;
     return out;
+}
+
+// `atmosphere::SPRITE_VEIL_MIN`, `SPRITE_VEIL_SOFT`, `SPRITE_VEIL_RISE`.
+const SPRITE_VEIL_MIN: f32 = 0.3;
+const SPRITE_VEIL_SOFT: f32 = 0.6;
+const SPRITE_VEIL_RISE: f32 = 48.0;
+
+fn byte(w: u32, k: u32) -> f32 {
+    return f32((w >> (8u * k)) & 255u) / 255.0;
+}
+
+// `atmosphere::SpriteFog::veil`: how much of the sprite shows here.
+fn veil(in: VsOut) -> f32 {
+    let foot = byte(in.fog.y, 3u);
+    if (in.fog.x == 0xffffffffu && foot >= 1.0) {
+        return 1.0;
+    }
+    let top = mix(byte(in.fog.x, 0u), byte(in.fog.x, 1u), in.local.x);
+    let bottom = mix(byte(in.fog.x, 2u), byte(in.fog.x, 3u), in.local.x);
+    let behind = mix(top, bottom, in.local.y);
+    let rise = clamp((1.0 - in.local.y) * in.height / SPRITE_VEIL_RISE, 0.0, 1.0);
+    let soft = 1.0 - (1.0 - SPRITE_VEIL_SOFT) * rise;
+    return max(min(foot, 1.0 - soft * (1.0 - behind)), SPRITE_VEIL_MIN);
 }
 
 // The colour `rgb` (0 to 1, tinted) of a sprite lit `light`: scaled by
 // it, or in the atmosphere for a world sprite, `atmosphere::sprite_colour`:
-// in its cloud, toned by its light, graded.
+// in its cloud, toned by its light, faded into the haze, graded.
 fn shade(rgb: vec3<f32>, light: f32, in: VsOut) -> vec3<f32> {
     if (in.cloud == 0u) {
         return rgb * light;
     }
     let lit = rgb * (f32(in.cloud - 1u) / 255.0);
-    let toned = mix(vec3<f32>(0.0), seen_at(lit, light), smoothstep(0.0, 0.5, light));
+    var toned = mix(vec3<f32>(0.0), seen_at(lit, light), smoothstep(0.0, 0.5, light));
+    let v = veil(in);
+    if (v < 1.0) {
+        let haze = vec3<f32>(byte(in.fog.y, 0u), byte(in.fog.y, 1u), byte(in.fog.y, 2u));
+        toned = mix(haze, toned, v);
+    }
     return grade(toned, in.clip.xy);
 }
 

@@ -156,17 +156,31 @@ standing over the world casts a soft drop shadow.
   fell short of takes a terracotta wash while it flashes. (The old UI
   keeps its boxes.)
 - **Selection panel**: the name in the serif, the facts in the sans, the
-  health as a bar in a trough (malachite, red ochre under half). The
-  production queue's boxes are stone buttons with each unit's own picture,
-  gold rising behind the head as it trains; a technology keeps its
-  letter.
+  health as a bar in a trough (malachite, red ochre under half). One
+  thing selected shows its own picture (its idle frame facing the camera,
+  whole, in its owner's colour, up to 60 x 50 HUD px: `skin::PANEL`) in a
+  small framed inset, a trough, at the right of the panel's left part
+  under the health bar, where the old panel had nothing; the lines beside
+  it are cut to keep clear of it. A building going up has a gold bar
+  beside its BUILDING n% (as the site's bar over the world). A group
+  (which the old panel lists as counts: N SELECTED, the villagers, the
+  soldiers by kind) also has a chip per kind along the foot of that part,
+  a small stone button with the kind's picture (cropped as a command
+  button's) and its count on a key cap. The production queue's boxes are
+  stone buttons with each unit's own picture, gold rising behind the head
+  as it trains; a technology keeps its letter. Nothing that is clicked
+  moves, and nothing more of the world is covered.
 - **Command grid**: stone buttons. A build or train button at least 80
   HUD px wide shows the building's or unit's own idle frame, in the
   player's colour, at the left at the button's full height (26 of 30 HUD
-  px, up to 36 wide; a figure is narrow), the label and cost beside it,
+  px, up to 36 wide), the label and cost beside it,
   which move over only as far as the picture is wide (if the words would
-  not fit beside the large picture, the smaller one, 22 px as the
-  production queue's, is used); the key on a
+  not fit beside the large picture, a smaller one, 22 px tall and 26
+  wide, is used). A unit's picture is its head and shoulders, not its
+  whole narrow figure (`skin::crop_box`: from the top of its head, the
+  first row near its anchor wider than a spear's shaft, down about 56% of
+  its height, 60% for a rider, as wide as the picture's shape, over the
+  figure); a building, a ship or an engine of war is shown whole. The key on a
   small dark key cap at the bottom right, the key the player bound it to.
   Narrower buttons keep the label alone. Stop, stances, formations and
   technologies keep their words.
@@ -179,6 +193,12 @@ standing over the world casts a soft drop shadow.
   stops at the panel's top edge, so the diamond's top point stands above
   the panel over the world as it always did: a frame round the whole
   diamond would have covered two corners of world the old HUD left open.
+  Ground never seen is the world's haze (ink blue, `minimap::UNSEEN_HAZE`)
+  rather than black, and the map's edge is a thin bronze line
+  (`minimap::EDGE`, the edge tiles), so the diamond reads against the dark
+  well and its top point against the haze over the world
+  (`Minimap::render_marked_in`). The minimap has no rectangle for the
+  camera's view, in either skin.
   (Measured: over the same frame, no pixel the old HUD left showing is
   covered by the skin's; only the soft shadows darken the world's edge by
   a few steps.)
@@ -237,8 +257,9 @@ one) so it is never resampled again on the way to the screen.
   word, only when all four exist (with the new art off, or a set
   missing, the words are written as before).
 - A **unit or building** is its idle frame, facing the viewer, in the
-  owner's colour: on a build or train button at least 80 HUD px wide, and
-  in a production queue's box.
+  owner's colour: on a build or train button at least 80 HUD px wide (a
+  unit's head and shoulders), in a production queue's box, in the
+  selection panel's inset and on a group's chips.
 - What has no picture keeps its word: stop, the stances and formations,
   technologies and ages (a queued technology keeps its letter), toggles
   such as reseeding and unloading. A picture is used only where the thing
@@ -257,7 +278,8 @@ UI chrome, and they stay as they were.
   skin's type.
 - The attack chevrons at the window's edge: palette black and red, which
   read over any ground.
-- The minimap's picture and its marks (only its well is the skin's), and
+- The minimap's picture and its marks (its well, the haze's colour for
+  ground never seen and the edge's line are the skin's), and
   everything drawn in the world: selection rings, rally flags, the
   building ghost, the box drag.
 - With the new art off, all of it: the old UI to the pixel.

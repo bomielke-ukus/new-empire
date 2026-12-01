@@ -1750,7 +1750,14 @@ impl App {
             let marks = self.feedback.minimap_marks(&self.sim, self.viewer);
             let every = if marks.is_empty() { 500 } else { 125 };
             if self.last_minimap.elapsed().as_millis() >= every {
-                let m = Minimap::render_marked(&self.sim, self.viewer, &marks);
+                // With the new look's skin, in the world's haze and edged
+                // (`docs/look/ui.md`).
+                let m = Minimap::render_marked_in(
+                    &self.sim,
+                    self.viewer,
+                    &marks,
+                    self.settings.new_art,
+                );
                 gpu.renderer.upload_minimap(&gpu.device, &gpu.queue, &m);
                 self.last_minimap = now;
             }
