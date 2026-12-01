@@ -1160,6 +1160,13 @@ impl Atlas {
     /// afresh: [`Rebaked::Moved`]). `max_side` is the atlas's page limit.
     /// The pages are to be uploaded again unless [`Rebaked::Unchanged`].
     pub fn rebake_pictures(&mut self, spec: SkinSpec, max_side: u32) -> Rebaked {
+        self.rebake(spec, max_side, true)
+    }
+
+    /// [`Atlas::rebake_pictures`]; without `in_place` the pages are laid
+    /// afresh whether or not the pictures would fit where they are (for
+    /// the test of that way, which a small atlas never needs).
+    fn rebake(&mut self, spec: SkinSpec, max_side: u32, in_place: bool) -> Rebaked {
         if self.skin.is_none_or(|have| have == spec) {
             return Rebaked::Unchanged;
         }
@@ -1178,7 +1185,8 @@ impl Atlas {
                 .map(|(n, kind, look, wants)| {
                     let f = self.frames[n];
                     let (w, h) = (f.w as usize, f.h as usize);
-                    let (mut rgba, mut mask) = (Vec::with_capacity(w * h * 4), Vec::with_capacity(w * h));
+                    let (mut rgba, mut mask) =
+                        (Vec::with_capacity(w * h * 4), Vec::with_capacity(w * h));
                     for y in 0..h {
                         let at = self.colour_index(f.page, f.x as u32, (f.y as usize + y) as u32);
                         rgba.extend_from_slice(&self.colour[at * 4..(at + w) * 4]);
@@ -1228,7 +1236,7 @@ impl Atlas {
         let single = pages == 1;
         let limit = if single { max_side } else { self.colour_height };
         let (spots, needed, used) = skyline(&mut sizes.iter().copied(), width, limit);
-        if needed <= pages && (!single || used <= max_side) {
+        if in_place && needed <= pages && (!single || used <= max_side) {
             let height = if single {
                 used.div_ceil(64).max(1) * 64
             } else {
@@ -2026,22 +2034,23 @@ fn push_skin(
         .filter(|(_, e)| !e.shadow)
         .map(|(n, e)| (n, e.kind, e.facing, e.anim, e.index))
         .collect::<Vec<_>>();
-    let sources: Vec<crate::skin::Source> = chosen_sources(cands, variants, stand_ins, spec.buttons)
-        .into_iter()
-        .map(|(n, kind, look, wants)| {
-            let e = &colour[n];
-            crate::skin::Source {
-                kind,
-                look,
-                w: e.canvas.w,
-                h: e.canvas.h,
-                anchor: e.canvas.anchor,
-                rgba: e.canvas.rgba.clone(),
-                mask: e.canvas.mask.clone(),
-                wants,
-            }
-        })
-        .collect();
+    let sources: Vec<crate::skin::Source> =
+        chosen_sources(cands, variants, stand_ins, spec.buttons)
+            .into_iter()
+            .map(|(n, kind, look, wants)| {
+                let e = &colour[n];
+                crate::skin::Source {
+                    kind,
+                    look,
+                    w: e.canvas.w,
+                    h: e.canvas.h,
+                    anchor: e.canvas.anchor,
+                    rgba: e.canvas.rgba.clone(),
+                    mask: e.canvas.mask.clone(),
+                    wants,
+                }
+            })
+            .collect();
     colour.extend(crate::skin::frames().into_iter().map(skin_entry));
     crate::skin::pictures(&sources, spec.pictures)
         .into_iter()
@@ -2128,7 +2137,14 @@ fn chosen_sources(
                         wants |= WANT_QUEUE;
                     }
                 }
-                want(kind, Look { slot, state: STATE_STANDING }, wants);
+                want(
+                    kind,
+                    Look {
+                        slot,
+                        state: STATE_STANDING,
+                    },
+                    wants,
+                );
                 if site {
                     for stage in 0..3 {
                         let look = Look {
@@ -4390,6 +4406,7 @@ mod tests {
                 canvas: c,
                 shadow: false,
             }],
+            Vec::new(),
             256,
         );
         assert_eq!((a.width, a.height, a.pages), (32, 16, 1));
@@ -5629,5 +5646,324 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The fixture sets the HUD's pictures are tested on: a town centre
+    /// and a house in the first and the Egyptian architectures, each with
+    /// an early look, a barracks of the first, and a villager.
+    fn hud_sheets(test: &str) -> Vec<crate::sheets::Sheet> {
+        use crate::sheets::fixture;
+        let mut sheets: Vec<_> = ["town_center", "house"]
+            .iter()
+            .flat_map(|k| {
+                ["", "_early", "_egyptian", "_egyptian_early"]
+                    .map(|a| fixture::building(test, &format!("{k}{a}")))
+            })
+            .collect();
+        sheets.push(fixture::building(test, "barracks"));
+        sheets.push(fixture::building(test, "villager"));
+        sheets
+    }
+
+    /// The device scales the picture tests bake for, the Egyptians' buttons.
+    fn egyptian_spec(scale: f32) -> SkinSpec {
+        SkinSpec::at_scale(scale, Architectures::of_sides(&[Some(sim::Civ::Egyptians)]))
+    }
+
+    /// The bucket a frame of the pictures is filed at.
+    fn bucket_of(f: &Frame) -> u8 {
+        f.facing & 3
+    }
+
+    /// The portraits and icons of `a`: (kind, facing, index, pixels).
+    fn pictures_of(a: &Atlas) -> Vec<(KindId, u8, u8, Vec<u8>)> {
+        let mut out: Vec<_> = a
+            .frames()
+            .iter()
+            .filter(|f| f.page & COLOUR_PAGE != 0 && crate::skin::is_picture(f.kind))
+            .map(|f| {
+                let mut px = Vec::new();
+                for y in 0..f.h as u32 {
+                    for x in 0..f.w as u32 {
+                        px.extend(a.rgba_at(f.page, f.x as u32 + x, f.y as u32 + y));
+                        px.push(a.mask_at(f.page, f.x as u32 + x, f.y as u32 + y));
+                    }
+                }
+                (f.kind, f.facing, f.index, px)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// A colour frame's key, page, place and pixels.
+    type Placed = (KindId, u8, u8, u8, u16, u16, Vec<u8>);
+
+    /// Every other colour frame of `a`, with its place: what a rebake must
+    /// not disturb.
+    fn others_of(a: &Atlas) -> Vec<Placed> {
+        let mut out: Vec<_> = a
+            .frames()
+            .iter()
+            .filter(|f| f.page & COLOUR_PAGE != 0 && !crate::skin::is_picture(f.kind))
+            .map(|f| {
+                let mut px = Vec::new();
+                for y in 0..f.h as u32 {
+                    for x in 0..f.w as u32 {
+                        px.extend(a.rgba_at(f.page, f.x as u32 + x, f.y as u32 + y));
+                    }
+                }
+                (f.kind, f.facing, f.index, f.page, f.x, f.y, px)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Pictures are baked at the one size the window draws at, and only the
+    /// ones something draws (`docs/look/ui.md`, "Pictures: size"): no
+    /// other scale's, no stage's but the portrait, no button picture for a
+    /// look only the enemy has, no queue picture for a building.
+    #[test]
+    fn pictures_are_baked_for_the_scale_in_use_and_what_is_drawn() {
+        use crate::skin::{Look, BIG, PANEL, PORTRAIT_ID, SMALL_CROP, STATE_STAGE};
+        let sheets = hud_sheets("pictures-wanted");
+        let spec = egyptian_spec(1.25);
+        assert_eq!(spec.pictures, crate::skin::Pictures::At(1));
+        let a = Atlas::with_sheets_spec(&sheets, ATLAS_PAGE_HEIGHT, Some(spec));
+        let every = Atlas::with_sheets_skinned(&sheets, ATLAS_PAGE_HEIGHT, true);
+        assert_eq!(a.skin_spec(), Some(spec));
+        let pics = |a: &Atlas| {
+            a.frames()
+                .iter()
+                .filter(|f| crate::skin::is_picture(f.kind))
+                .count()
+        };
+        assert!(
+            pics(&a) > 0 && pics(&a) * 3 < pics(&every),
+            "{} of {}",
+            pics(&a),
+            pics(&every)
+        );
+        for f in a
+            .frames()
+            .iter()
+            .filter(|f| crate::skin::is_picture(f.kind))
+        {
+            assert_eq!(bucket_of(f), 1, "{f:?}");
+        }
+        let has = |kind: KindId, slot: u8, state: u8, pic: u8| {
+            a.frame_exact(
+                PORTRAIT_ID + kind,
+                Look { slot, state }.facing(1),
+                Look { slot, state }.index(pic),
+            )
+            .is_some()
+        };
+        // The slots: 4 and 0 the first architecture's early and late look,
+        // 9 and 5 the Egyptians'. The player is Egyptian.
+        for slot in [9, 5] {
+            for pic in [BIG, SMALL_CROP, PANEL] {
+                assert!(
+                    has(kinds::HOUSE, slot, 0, pic),
+                    "slot {slot}, picture {pic}"
+                );
+            }
+        }
+        for slot in [4, 0] {
+            assert!(
+                !has(kinds::HOUSE, slot, 0, BIG),
+                "an enemy-only look has no button picture"
+            );
+            for pic in [SMALL_CROP, PANEL] {
+                assert!(
+                    has(kinds::HOUSE, slot, 0, pic),
+                    "slot {slot}, picture {pic}"
+                );
+            }
+        }
+        // A building's stages: the portrait only, in every look.
+        for slot in [9, 5, 4, 0] {
+            for stage in 0..3 {
+                let state = STATE_STAGE + stage;
+                assert!(
+                    has(kinds::HOUSE, slot, state, PANEL),
+                    "slot {slot}, stage {stage}"
+                );
+                for pic in [0, BIG, SMALL_CROP] {
+                    assert!(!has(kinds::HOUSE, slot, state, pic));
+                }
+            }
+        }
+        // The queue shows trained units, not buildings.
+        assert!(has(kinds::VILLAGER, 0, 0, 0));
+        assert!(!has(kinds::HOUSE, 9, 0, 0));
+        // Units do not stand at a stage.
+        assert!(!has(kinds::VILLAGER, 0, STATE_STAGE, PANEL));
+        // The resource bar's icons, at the one size too.
+        assert!(a
+            .frames()
+            .iter()
+            .all(
+                |f| !(crate::skin::ICON_ID..crate::skin::ICON_ID + 4).contains(&f.kind)
+                    || bucket_of(f) == 1
+            ));
+    }
+
+    /// The HUD can ask for a picture of any look an owner of any
+    /// architecture in any age wears (the panel, the chips), and of the
+    /// local player's (the buttons, the queue), in any state a site is in:
+    /// every one asked for at the baked size is there, and none needs
+    /// another size (`Atlas::picture_misses`).
+    #[test]
+    fn every_picture_the_hud_can_ask_for_is_baked() {
+        use crate::skin::{BIG, PANEL, PORTRAIT_ID, SMALL_CROP, STATE_STAGE, STATE_STANDING};
+        let sheets = hud_sheets("pictures-asked");
+        for (scale, archs) in [
+            (1.25, [Some(sim::Civ::Egyptians)]),
+            (2.0, [Some(sim::Civ::Greeks)]),
+        ] {
+            let spec = SkinSpec::at_scale(scale, Architectures::of_sides(&archs));
+            let a = Atlas::with_sheets_spec(&sheets, ATLAS_PAGE_HEIGHT, Some(spec));
+            let b = crate::skin::Pictures::bucket_for(scale);
+            let mut checked = 0;
+            for kind in crate::skin::source_kinds() {
+                // The kinds the fixtures have sets of.
+                if ![
+                    kinds::HOUSE,
+                    kinds::TOWN_CENTER,
+                    kinds::BARRACKS,
+                    kinds::VILLAGER,
+                ]
+                .contains(&kind)
+                {
+                    continue;
+                }
+                checked += 1;
+                let info = kinds::info(kind);
+                let site = info.buildable && !info.mobile;
+                for arch in 0..4u8 {
+                    for age in 0..4u8 {
+                        let look = a.hud_look(kind, age, arch, STATE_STANDING);
+                        let pic = |look, pic| a.picture(PORTRAIT_ID + kind, look, pic, b);
+                        assert!(pic(look, PANEL).is_some(), "{kind} {age} {arch}: panel");
+                        assert!(pic(look, SMALL_CROP).is_some(), "{kind} {age} {arch}: chip");
+                        if spec.buttons.contains(arch)
+                            && (info.buildable || info.trained_at.is_some())
+                        {
+                            assert!(pic(look, BIG).is_some(), "{kind} {age} {arch}: button");
+                            if info.mobile {
+                                assert!(pic(look, 0).is_some(), "{kind} {age} {arch}: queue");
+                            }
+                        }
+                        if site {
+                            for stage in 0..3 {
+                                let look = a.hud_look(kind, age, arch, STATE_STAGE + stage);
+                                assert!(
+                                    pic(look, PANEL).is_some(),
+                                    "{kind} {age} {arch}: stage {stage}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(checked, 4);
+            assert_eq!(a.picture_misses(), 0, "scale {scale}");
+        }
+    }
+
+    /// A picture asked for at a size that was not baked is drawn at the
+    /// size that was, and counted; one the kind has none of at all is not.
+    #[test]
+    fn a_picture_at_another_size_falls_back_to_the_baked_one_and_is_counted() {
+        use crate::skin::{Look, PANEL, PORTRAIT_ID};
+        let sheets = hud_sheets("pictures-fallback");
+        let a = Atlas::with_sheets_spec(&sheets, ATLAS_PAGE_HEIGHT, Some(egyptian_spec(1.25)));
+        let look = a.hud_look(kinds::HOUSE, 0, 1, 0);
+        let at = |bucket| {
+            a.picture(PORTRAIT_ID + kinds::HOUSE, look, PANEL, bucket)
+                .copied()
+        };
+        let baked = at(1).expect("baked");
+        assert_eq!(a.picture_misses(), 0);
+        assert_eq!(at(3), Some(baked), "the baked size stands in");
+        assert_eq!(a.picture_misses(), 1);
+        assert!(a
+            .picture(PORTRAIT_ID + kinds::MARKET, Look::default(), PANEL, 3)
+            .is_none());
+        assert_eq!(a.picture_misses(), 1, "no picture is no miss");
+    }
+
+    /// Changing the scale bakes the new size and takes the old away, in
+    /// place: every other frame is where it was and unchanged, and the
+    /// pictures are the ones a fresh atlas for that scale has; with the
+    /// pages laid afresh, the same pictures and the same frames.
+    #[test]
+    fn rebaking_for_another_scale_gives_the_pictures_a_fresh_atlas_has() {
+        let sheets = hud_sheets("pictures-rebake");
+        let a = |spec| Atlas::with_sheets_spec(&sheets, ATLAS_PAGE_HEIGHT, Some(spec));
+        let (s125, s2, s15) = (egyptian_spec(1.25), egyptian_spec(2.0), egyptian_spec(1.5));
+        let mut atlas = a(s125);
+        let before = others_of(&atlas);
+        assert_eq!(
+            atlas.rebake_pictures(s125, ATLAS_PAGE_HEIGHT),
+            Rebaked::Unchanged
+        );
+        assert_eq!(
+            atlas.rebake_pictures(s2, ATLAS_PAGE_HEIGHT),
+            Rebaked::InPlace
+        );
+        assert_eq!(atlas.skin_spec(), Some(s2));
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(s2)));
+        assert!(atlas
+            .frames()
+            .iter()
+            .filter(|f| crate::skin::is_picture(f.kind))
+            .all(|f| bucket_of(f) == 3));
+        assert_eq!(others_of(&atlas), before, "nothing else moved");
+        // The pages are no taller than a fresh atlas's need be.
+        assert!(atlas.colour.len() <= a(s2).colour.len() * 2);
+        // Back, and to a bucket none of the sources has pictures for yet.
+        assert_eq!(
+            atlas.rebake_pictures(s125, ATLAS_PAGE_HEIGHT),
+            Rebaked::InPlace
+        );
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(s125)));
+        assert_eq!(
+            atlas.rebake_pictures(s15, ATLAS_PAGE_HEIGHT),
+            Rebaked::InPlace
+        );
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(s15)));
+        // The local player's architecture alone changes what is baked.
+        let greek = SkinSpec::at_scale(1.5, Architectures::FIRST);
+        assert_eq!(
+            atlas.rebake_pictures(greek, ATLAS_PAGE_HEIGHT),
+            Rebaked::InPlace
+        );
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(greek)));
+        assert_eq!(others_of(&atlas), before);
+        // Laid afresh: the same frames and the same pictures, wherever.
+        assert_eq!(atlas.rebake(s2, ATLAS_PAGE_HEIGHT, false), Rebaked::Moved);
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(s2)));
+        let strip = |v: Vec<Placed>| -> Vec<_> {
+            v.into_iter()
+                .map(|(k, f, i, _, _, _, px)| (k, f, i, px))
+                .collect()
+        };
+        assert_eq!(strip(others_of(&atlas)), strip(before));
+        assert_eq!(atlas.skin_spec(), Some(s2));
+        // And the atlas still rebakes in place afterwards.
+        assert_eq!(
+            atlas.rebake_pictures(s125, ATLAS_PAGE_HEIGHT),
+            Rebaked::InPlace
+        );
+        assert_eq!(pictures_of(&atlas), pictures_of(&a(s125)));
+        // Without the skin there is nothing to bake.
+        let mut plain = Atlas::with_sheets(&sheets);
+        assert_eq!(
+            plain.rebake_pictures(s2, ATLAS_PAGE_HEIGHT),
+            Rebaked::Unchanged
+        );
     }
 }

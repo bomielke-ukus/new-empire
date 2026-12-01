@@ -990,12 +990,8 @@ impl<'a> Painter<'a> {
         if !self.skin {
             return false;
         }
-        let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
-        let Some(f) = self
-            .atlas
-            .frame_exact(kind, look.facing(b), look.index(pic))
-            .copied()
-        else {
+        let b = skin::Pictures::bucket_for(self.s);
+        let Some(f) = self.atlas.picture(kind, look, pic, b).copied() else {
             return false;
         };
         if f.w <= 1 {
@@ -1019,9 +1015,9 @@ impl<'a> Painter<'a> {
         if !self.skin {
             return None;
         }
-        let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
+        let b = skin::Pictures::bucket_for(self.s);
         self.atlas
-            .frame_exact(kind, look.facing(b), look.index(pic))
+            .picture(kind, look, pic, b)
             .filter(|f| f.w > 1)
             .map(|f| f.w as f32 / self.s)
     }
@@ -1031,10 +1027,11 @@ impl<'a> Painter<'a> {
         self.skin
             && self
                 .atlas
-                .frame_exact(
+                .picture(
                     kind,
-                    skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8,
+                    skin::Look::default(),
                     0,
+                    skin::Pictures::bucket_for(self.s),
                 )
                 .is_some_and(|f| f.w > 1)
     }
@@ -4072,6 +4069,205 @@ mod tests {
             kinds::HOUSE,
             look(kinds::HOUSE, 0, 1)
         ));
+    }
+
+    /// The HUD for player 0 at a UI scale of `scale`.
+    fn hud_scaled(atlas: &Atlas, sim: &Simulation, selected: &[u32], scale: f32) -> Hud {
+        let camera = Camera::new(sim.map().width(), sim.map().height(), (2560.0, 1440.0));
+        Hud::build(
+            atlas,
+            &HudInput {
+                sim,
+                player: 0,
+                camera: &camera,
+                selected,
+                build_mode: None,
+                fps: 60.0,
+                paused: false,
+                speed: 1.0,
+                status: "T0",
+                hover: None,
+                banner: None,
+                ui_scale: scale,
+                help: false,
+                targeting: false,
+                defences: false,
+                settings: &DEFAULT_SETTINGS,
+                notices: &[],
+                hint: None,
+                narration: None,
+                flash: [false; 4],
+                perf: None,
+                fresh: &[],
+            },
+        )
+    }
+
+    /// Whether `hud` draws the picture `pic` of `kind` in `look` baked at
+    /// icon bucket `bucket`.
+    fn shows_at(
+        hud: &Hud,
+        atlas: &Atlas,
+        kind: KindId,
+        look: skin::Look,
+        pic: u8,
+        bucket: u8,
+    ) -> bool {
+        let f = atlas
+            .frame_exact(
+                skin::PORTRAIT_ID + kind,
+                look.facing(bucket),
+                look.index(pic),
+            )
+            .copied()
+            .expect("the look has the picture at that size");
+        hud.sprites
+            .iter()
+            .any(|s| s.page == f.page && s.u == f.x && s.v == f.y)
+    }
+
+    /// An atlas of the fixtures' looks and a villager with its pictures
+    /// baked for the Egyptian player at a device scale of 1.25 alone.
+    fn baked_for_the_default_scale(test: &str) -> Atlas {
+        use crate::sheets::fixture;
+        let mut sheets: Vec<_> = ["town_center", "house"]
+            .iter()
+            .flat_map(|k| {
+                ["", "_early", "_egyptian", "_egyptian_early"]
+                    .map(|a| fixture::building(test, &format!("{k}{a}")))
+            })
+            .collect();
+        sheets.push(fixture::building(test, "villager"));
+        let buttons = crate::sprites::Architectures::of_sides(&[Some(sim::Civ::Egyptians)]);
+        Atlas::with_sheets_spec(
+            &sheets,
+            crate::sprites::ATLAS_PAGE_HEIGHT,
+            Some(crate::sprites::SkinSpec::at_scale(1.25, buttons)),
+        )
+    }
+
+    /// Baked for the one scale the window draws at, the atlas has every
+    /// picture the HUD draws for the selections and the ages of a match
+    /// between the two architectures, and none is drawn at another size
+    /// (`docs/look/ui.md`, "Pictures: size"); at another scale the baked
+    /// size stands in, and is counted until the atlas is baked again.
+    #[test]
+    fn the_hud_finds_its_pictures_at_the_scale_in_use() {
+        let atlas = baked_for_the_default_scale("hud-pictures-scale");
+        let mut sim = egyptian_vs_greek(sim::MapSpec::default());
+        let tc = first_owned(&sim, kinds::TOWN_CENTER);
+        let villager = first_owned(&sim, kinds::VILLAGER);
+        let enemy_tc = sim
+            .world()
+            .slots()
+            .find(|s| {
+                sim.world().kind[s.index()] == kinds::TOWN_CENTER
+                    && sim.world().owner[s.index()] == 1
+            })
+            .unwrap()
+            .index() as u32;
+        let look = |kind, age, arch| atlas.hud_look(kind, age, arch, skin::STATE_STANDING);
+        let selections: [&[u32]; 5] = [
+            &[],
+            &[tc],
+            &[enemy_tc],
+            &[villager],
+            &[tc, enemy_tc, villager],
+        ];
+        let check = |sim: &Simulation, age: u8| {
+            for selected in selections {
+                hud_scaled(&atlas, sim, selected, 1.25);
+            }
+            // Drawn: the portrait of each owner's look, the buttons of the
+            // local player's, the chips.
+            let mine = hud_scaled(&atlas, sim, &[tc], 1.25);
+            let tc_look = look(kinds::TOWN_CENTER, age, 1);
+            assert!(shows_at(
+                &mine,
+                &atlas,
+                kinds::TOWN_CENTER,
+                tc_look,
+                skin::PANEL,
+                1
+            ));
+            let theirs = hud_scaled(&atlas, sim, &[enemy_tc], 1.25);
+            // The enemy has not aged.
+            let enemy_look = look(kinds::TOWN_CENTER, 0, 0);
+            assert_ne!(tc_look, enemy_look);
+            assert!(shows_at(
+                &theirs,
+                &atlas,
+                kinds::TOWN_CENTER,
+                enemy_look,
+                skin::PANEL,
+                1
+            ));
+            let menu = hud_scaled(&atlas, sim, &[villager], 1.25);
+            let house = look(kinds::HOUSE, age, 1);
+            assert!(
+                [skin::BIG, skin::SMALL_CROP]
+                    .into_iter()
+                    .any(|pic| shows_at(&menu, &atlas, kinds::HOUSE, house, pic, 1)),
+                "age {age}: the house's button"
+            );
+            let group = hud_scaled(&atlas, sim, &[tc, enemy_tc, villager], 1.25);
+            for (l, owner) in [(tc_look, "mine"), (enemy_look, "theirs")] {
+                assert!(
+                    shows_at(&group, &atlas, kinds::TOWN_CENTER, l, skin::SMALL_CROP, 1),
+                    "age {age}: {owner}"
+                );
+            }
+        };
+        check(&sim, 0);
+        // Into the Bronze Age.
+        let (sx, sy) = sim.starts()[0];
+        let tc_id = sim
+            .world()
+            .id_at(sim.world().slots().nth(tc as usize).unwrap());
+        let mut dx = 6;
+        for (builds, tech) in [
+            ([kinds::BARRACKS, kinds::STOREHOUSE], sim::tech::AGE_TOOL),
+            ([kinds::ARCHERY_RANGE, kinds::STABLE], sim::tech::AGE_BRONZE),
+        ] {
+            for kind in builds {
+                let fp = kinds::info(kind).footprint as i32;
+                sim.issue(sim::Command {
+                    player: 0,
+                    kind: sim::CommandKind::Spawn {
+                        kind,
+                        pos: sim::nav::building_centre(sx + dx, sy, fp),
+                    },
+                });
+                dx += 5;
+            }
+            sim.step();
+            sim.issue(sim::Command {
+                player: 0,
+                kind: sim::CommandKind::Research {
+                    building: tc_id,
+                    tech,
+                },
+            });
+            for _ in 0..sim::tech::info(tech).unwrap().ticks() + 5 {
+                sim.step();
+            }
+        }
+        assert_eq!(sim.player(0).unwrap().age, sim::Age::Bronze);
+        check(&sim, 2);
+        assert_eq!(atlas.picture_misses(), 0, "every size asked for was baked");
+
+        // At a larger UI scale: the pictures still show, at the baked size,
+        // and it is counted.
+        let big = hud_scaled(&atlas, &sim, &[tc], 2.0);
+        assert!(shows_at(
+            &big,
+            &atlas,
+            kinds::TOWN_CENTER,
+            look(kinds::TOWN_CENTER, 2, 1),
+            skin::PANEL,
+            1
+        ));
+        assert!(atlas.picture_misses() > 0);
     }
 
     /// With the skin the minimap wears the camera's view box, drawn over

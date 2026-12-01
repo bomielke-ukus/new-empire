@@ -322,33 +322,108 @@ cannot disagree, and returns a `skin::Look { slot, state }`:
   0 to 3 for an age's set and 4 for `sprites::EARLY`; `sprites::hud_slot`
   reads it off a set's id). Slot 0, state 0 is what it always was: the first
   architecture's kind itself.
-- **How it is baked.** `push_skin` makes one `skin::Source` for every
-  (kind, look, state) among the colour frames it is given: each kind's
-  loaded sets of each architecture and age, and each building's stage
-  frames. With per-match loading the colour frames are the match's
-  architectures' (`Loadout`), so those are the looks baked; a set loaded
-  later (`App::ensure_world_art`, the editor's everything) is in the atlas
-  after the rebuild that loads it, and its pictures with it. A source makes
-  four pictures at each of the four icon scales (a stage only the panel's),
-  area-filtered as before; `skin::frames` does it a source at a time on
-  every core (`sheets::par_map`).
+- **How it is baked.** `push_skin` picks, among the colour frames it is
+  given, one `skin::Source` for every (kind, look, state) something can
+  draw (`chosen_sources`; "Pictures: size" says which), and
+  `skin::pictures` makes their pictures at the one icon scale in use,
+  area-filtered as before, a source at a time on every core
+  (`sheets::par_map`). With per-match loading the colour frames are the
+  match's architectures' (`Loadout`), so those are the looks baked; a set
+  loaded later (`App::ensure_world_art`, the editor's everything) is in
+  the atlas after the rebuild that loads it, and its pictures with it.
 - **Why baked, not drawn scaled.** The sprite path would scale a frame at
   draw time, but a 250 px building down to 30 px by a nearest or bilinear
   sample, the two renderers' picking different texels, shimmers and differs
   between them (see "How it reaches the screen"); the area filter at bake
   time is what keeps the pictures crisp and identical.
-- **Memory.** The skin's pictures were about 4 to 7 MB of colour page (one
-  look a kind). With the looks, about 31 MB for a match of two
-  architectures (Egyptians against the first), about 58 MB with all four
-  (the editor and the title); three fifths of it the sites' stages' panel
-  pictures. The colour page for `mapview --seed 3 --look 1 --civ Egyptians`
-  went from 215 to 238 MB (the page is sized in whole steps), and loading
-  takes about half a second more on four cores.
+- **Memory.** See "Pictures: size" below.
 - Tests: `the_huds_pictures_wear_the_look_the_world_draws` (an Egyptian in
   the Stone Age: the House button and the Town Center's portrait are the
   Egyptian early sets, the Greek enemy's Town Center the Greek early one;
   after the Bronze Age the late ones), `a_sites_portrait_is_its_stage`,
   `a_looks_hud_slot_is_its_architecture_and_age`.
+
+## Pictures: size
+
+A picture is drawn at the one device size its UI scale (`Painter::s`, the
+setting times the display's density) is nearest to: `skin::Pictures::
+bucket_for`, the skin's nearest bucket (1, 1.25, 1.5, 2, 2.5, 3, 4) no
+larger than 2x, the icon buckets. The big button picture, the small one
+(a narrow button, the chips), the portrait, the queue's and the resource
+icons all take that one bucket, and a window draws at one scale at a time,
+so the atlas holds the pictures **at that bucket alone**. They were baked at
+all four icon buckets, which was three quarters of their memory, and for
+every look a kind can wear, whoever might see it.
+
+- **Which pictures.** `chosen_sources` asks, for each kind, which look an
+  owner of each architecture in each age draws it in (`pick_variant`, as
+  `Atlas::hud_look` asks), and wants:
+  - the selection panel's portrait and the chips' small picture of every
+    look an owner of any architecture the atlas holds can wear (an enemy's
+    building or group is shown in the enemy's look); the portrait only for
+    a resource;
+  - the big and small button pictures of the *local player's* looks (the
+    architectures of `SkinSpec::buttons`) for what can be built or trained,
+    and the queue's picture for the units that are trained: not the enemy's
+    looks, which no button shows;
+  - a building's three construction stages' portraits (the panel's only:
+    stages are on no button, chip or queue) in the looks above, for a kind
+    that is built; no stage for a unit, and none beyond the looks that
+    have the frames;
+  - a look with no art of its own is the kind's first, as `hud_look` falls
+    back, and takes the same pictures.
+- **Whose buttons.** The app's `skin_spec`: the local player's
+  architecture in a match (`ME`), every architecture in a replay (its viewer
+  can be any side) and in the editor (a side's civilisation is a click
+  away).
+- **Changing the scale.** The HUD size in the settings and a window moved to
+  a display of another density change the device scale; so does the next
+  match with another civilisation for the local player. Each frame the app
+  (`App::ensure_pictures`) compares the atlas's `Atlas::skin_spec` with
+  the one it wants and, if they differ, calls `Atlas::rebake_pictures`: the
+  frames the pictures are made from are read back from the colour pages
+  (they are the same ones the build chose from), the new pictures made, and
+  the old ones taken out. The pictures are the *last* frames in the table
+  and are laid after every other frame (`pack_colour`), whose places the
+  packer does not change, so a rebake only rewrites the pictures' part of
+  the pages (growing or shortening a single page; if they would need another
+  page, the pages are laid afresh and the scenery made again:
+  `Rebaked::Moved`), and the app puts the atlas on the GPU again. It takes
+  tens of milliseconds, not the load's seconds, and no sheet is read.
+- **A missing size is never silent.** `Atlas::picture` is how the painter
+  and the HUD's layout look a picture up: the size asked for, else the one
+  that is baked (drawn a little too big or small for a frame, until the next
+  frame's `ensure_pictures`), counted in `Atlas::picture_misses`. A kind
+  with no picture at all is not a miss. `mapview` bakes for `--dpi` and
+  `--ui-scale`; tests that draw at several scales from one atlas ask for
+  `SkinSpec::EVERYTHING`.
+- **Memory.** The skin's pictures were about 4 to 7 MB of colour page (one
+  look a kind), then 16 MB for the first architecture alone, 28 MB for a
+  match of two (Greeks against Egyptians) and 52 MB for all four, with the
+  looks and their stages baked at four sizes for everyone. Now, at the
+  default size (1.25x): 2.8 MB for the first architecture alone, 2.9 MB for
+  the title, 4.9 MB for two architectures, 9 MB for all four (the editor);
+  `cargo test --release -p view --test atlas_memory -- --ignored --nocapture`
+  prints them, and `the_huds_pictures_stay_small` holds two architectures
+  under 8 MB. At the 2x bucket (a 200 % HUD, or 125 % on a 2x display:
+  the pictures' area goes with the scale squared) they are about two and a
+  half times as much: 7 MB for the first architecture, 12 MB for two, and
+  three fifths of that the stages' portraits (`ATLAS_SCALE=2`,
+  `ATLAS_BREAKDOWN=1` print it). The rest of the skin (the type at every
+  size, the boxes' pieces at every bucket, about 5 MB) is baked for every
+  scale as it was. Loading is about a quarter of a second faster for two
+  architectures (the packer has a fifth of the pictures to lay); baking
+  again for another scale takes about 100 to 150 ms for one or two
+  architectures, about a second for all four in two pages (laid afresh).
+- Tests: `pictures_are_baked_for_the_scale_in_use_and_what_is_drawn`,
+  `every_picture_the_hud_can_ask_for_is_baked` (every kind, architecture,
+  age and stage, at two scales: found, no miss),
+  `a_picture_at_another_size_falls_back_to_the_baked_one_and_is_counted`,
+  `rebaking_for_another_scale_gives_the_pictures_a_fresh_atlas_has` (the
+  same pictures as a fresh atlas for that scale, in place and with the pages
+  laid afresh; no other frame disturbed), `the_hud_finds_its_pictures_at_the_scale_in_use`
+  (HUDs of selections of both sides in two ages), and the app's
+  `the_huds_pictures_are_baked_again_when_the_scale_changes`.
 
 ## Left in the old skin
 

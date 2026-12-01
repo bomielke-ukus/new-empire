@@ -41,7 +41,7 @@ use view::hints::{self, Hints, Keys};
 use view::hud::{Action, BOTTOM_PANEL, TOP_BAR};
 use view::minimap::{Minimap, MinimapRect};
 use view::shell::{self, Results, Side};
-use view::sprites::Loadout;
+use view::sprites::{Loadout, Rebaked, SkinSpec};
 use view::{
     Atlas, Camera, Capture, Control, FogLights, Ghost, Hud, HudInput, LoadRow, Notice, NoticeKind,
     Notices, Scene, SceneOptions, Screen, Settings, SettingsPage, Setup, ShellAction, ShellInput,
@@ -500,8 +500,10 @@ fn random_seed() -> u64 {
 /// (`Settings::new_art`) the colour sets under `assets/look` replace the
 /// indexed sets of their names, of the architectures and units of
 /// `loadout` only (`docs/look/buildings.md` and `docs/look/units.md`,
-/// "Memory"). No page measures more than `max_side` a side.
-fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32) -> Atlas {
+/// "Memory"). No page measures more than `max_side` a side. The UI skin's
+/// pictures are baked as `skin` says, for the scale the window draws at
+/// (`docs/look/ui.md`, "Pictures: size"); nothing with the new art off.
+fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32, skin: SkinSpec) -> Atlas {
     let started = Instant::now();
     let sprites = view::sheets::default_dir();
     let look = if new_art {
@@ -516,7 +518,7 @@ fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32) -> Atlas {
     }
     let decoded = started.elapsed();
     // With the new art, the UI wears its skin too (`docs/look/ui.md`).
-    let atlas = Atlas::with_sheets_skinned(&sheets, max_side, new_art);
+    let atlas = Atlas::with_sheets_spec(&sheets, max_side, new_art.then_some(skin));
     drop(sheets);
     if !atlas.loaded_sets.is_empty() {
         eprintln!("rendered sprite sets: {}", atlas.loaded_sets.join(", "));
@@ -544,7 +546,12 @@ impl App {
     /// The app with the old art loaded, as the settings' defaults have it.
     #[cfg(test)]
     fn new() -> App {
-        App::starting(load_atlas(false, Loadout::ALL, MAX_SIDE))
+        App::starting(load_atlas(
+            false,
+            Loadout::ALL,
+            MAX_SIDE,
+            SkinSpec::EVERYTHING,
+        ))
     }
 
     /// The app drawing from `atlas` until [`App::load_settings`] loads the
@@ -762,14 +769,14 @@ impl App {
         if self.settings.new_art {
             // The title's diorama first, whose sides have no civilisation:
             // the first architecture's buildings.
-            self.atlas = load_atlas(true, Loadout::FIRST, self.max_texture);
+            self.atlas = load_atlas(true, Loadout::FIRST, self.max_texture, self.skin_spec());
             self.art = Some(Loadout::FIRST);
             self.ground_art = view::ground::GroundArt::find(view::sheets::look_dir().as_deref());
             self.scenery =
                 view::scenery::Scenery::new(self.sim.map(), self.sim.seed(), &self.atlas);
         } else if self.atlas.frames().is_empty() {
             // Started with no art at all ([`App::starting`]): the old.
-            self.atlas = load_atlas(false, Loadout::ALL, self.max_texture);
+            self.atlas = load_atlas(false, Loadout::ALL, self.max_texture, SkinSpec::EVERYTHING);
         }
     }
 
@@ -806,7 +813,7 @@ impl App {
         if self.art.is_none_or(|have| have == want) {
             return;
         }
-        self.atlas = load_atlas(true, want, self.max_texture);
+        self.atlas = load_atlas(true, want, self.max_texture, self.skin_spec());
         self.art = Some(want);
         if let Some(gpu) = &mut self.gpu {
             gpu.renderer
@@ -815,6 +822,58 @@ impl App {
         if let Some(d) = &self.diorama {
             self.diorama_scenery =
                 view::scenery::Scenery::new(d.sim().map(), d.sim().seed(), &self.atlas);
+        }
+    }
+
+    /// What the HUD's pictures are to be baked for now: the device scale
+    /// the window draws at (UI scale times display density) and the local
+    /// player's architecture (every one in a replay, whose viewer can be
+    /// any side, and the editor, where a side's civilisation is a click
+    /// away).
+    fn skin_spec(&self) -> SkinSpec {
+        let buttons = if self.playback.is_some() || self.shell == Shell::Editor {
+            view::sprites::Architectures::ALL
+        } else {
+            view::sprites::Architectures::of_sides(&[self.sim.civ(ME)])
+        };
+        SkinSpec::at_scale(self.ui_scale(), buttons)
+    }
+
+    /// Bakes the HUD's pictures again if they are not those the window
+    /// draws at now: the UI scale was changed, the window moved to a display
+    /// of another density, or the local player's architecture is another
+    /// (`Atlas::rebake_pictures`); the atlas is put on the GPU again. Called
+    /// before every frame, so no frame is drawn with a size missing.
+    fn ensure_pictures(&mut self) {
+        let Some(have) = self.atlas.skin_spec() else {
+            return;
+        };
+        let want = self.skin_spec();
+        if have == want {
+            return;
+        }
+        let started = Instant::now();
+        let rebaked = self.atlas.rebake_pictures(want, self.max_texture);
+        eprintln!(
+            "new art: pictures baked again for {:?} ({rebaked:?}) in {} ms",
+            want.pictures,
+            started.elapsed().as_millis()
+        );
+        if rebaked == Rebaked::Unchanged {
+            return;
+        }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.renderer
+                .upload_atlas(&gpu.device, &gpu.queue, &self.atlas);
+        }
+        if rebaked == Rebaked::Moved {
+            // The scenery's sprites point into the pages.
+            self.scenery =
+                view::scenery::Scenery::new(self.sim.map(), self.sim.seed(), &self.atlas);
+            if let Some(d) = &self.diorama {
+                self.diorama_scenery =
+                    view::scenery::Scenery::new(d.sim().map(), d.sim().seed(), &self.atlas);
+            }
         }
     }
 
@@ -1290,6 +1349,7 @@ impl App {
         self.meter
             .frame(now.duration_since(self.last_frame).as_nanos() as u64);
         self.last_frame = now;
+        self.ensure_pictures();
         match self.shell {
             Shell::Match => self.frame_match(now, dt),
             Shell::Editor => self.frame_editor(now, dt),
@@ -3372,9 +3432,15 @@ impl ApplicationHandler for App {
                     .then_some(Fullscreen::Borderless(None)),
             );
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        // The display's density first: the HUD's pictures are baked for it.
+        self.camera.dpi = window.scale_factor() as f32;
+        let skin = self.skin_spec();
+        if self.art.is_some() {
+            self.atlas.rebake_pictures(skin, self.max_texture);
+        }
         let (new_art, loadout) = (self.art.is_some(), self.art.unwrap_or(Loadout::ALL));
         let (mut gpu, max_side) = Gpu::new(window.clone(), &mut self.atlas, |max| {
-            load_atlas(new_art, loadout, max)
+            load_atlas(new_art, loadout, max, skin)
         });
         if max_side < self.max_texture {
             self.max_texture = max_side;

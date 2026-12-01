@@ -3412,3 +3412,56 @@ fn a_unit_the_match_was_loaded_without_is_loaded_when_it_turns_up() {
         "drawn from its colour set"
     );
 }
+
+/// The HUD's pictures are baked for the scale the window draws at: with the
+/// new art's skin on, changing the HUD size in the settings, or the window
+/// moving to a display of another density, bakes them again for the new
+/// device scale before the next frame, and a replay or the editor, whose
+/// viewer is any side, has every architecture's buttons
+/// (`docs/look/ui.md`, "Pictures: size").
+#[test]
+fn the_huds_pictures_are_baked_again_when_the_scale_changes() {
+    use view::skin::Pictures;
+    use view::sprites::{Architectures, Atlas, ATLAS_PAGE_HEIGHT};
+    let mut app = App::new();
+    app.camera.viewport = (1280.0, 720.0);
+    app.camera.dpi = 1.0;
+    app.settings_path = scratch("pictures-scale").join("settings.ron");
+    app.replays_dir = scratch("pictures-scale-replays");
+    app.apply_settings();
+    assert_eq!(app.ui_scale(), view::settings::DEFAULT_UI_SCALE);
+    // Nothing to bake while the skin is off.
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), None);
+    // With it on, baked for the scale in use.
+    let spec = app.skin_spec();
+    assert_eq!(spec.pictures, Pictures::At(1), "125 % on a 1x display");
+    app.atlas = Atlas::with_sheets_spec(&[], ATLAS_PAGE_HEIGHT, Some(spec));
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), Some(spec));
+    // The settings screen's HUD size.
+    app.settings.ui_scale = 2.0;
+    app.apply_settings();
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(3));
+    // A display of twice the density at 100 %: 2x as well; and past the
+    // largest, the largest.
+    app.settings.ui_scale = 1.0;
+    app.apply_settings();
+    app.camera.dpi = 2.0;
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(3));
+    app.camera.dpi = 1.0;
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(0));
+    // The buttons are the local player's; every side's in the editor.
+    assert_eq!(
+        app.skin_spec().buttons,
+        Architectures::of_sides(&[app.sim.civ(ME)])
+    );
+    assert_ne!(app.skin_spec().buttons, Architectures::ALL);
+    app.shell = Shell::Editor;
+    assert_eq!(app.skin_spec().buttons, Architectures::ALL);
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), Some(app.skin_spec()));
+}

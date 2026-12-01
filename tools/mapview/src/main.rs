@@ -311,9 +311,17 @@ fn load_sheets(
 }
 
 /// The atlas from `sheets`, with the new look's UI skin when `look`
-/// (`docs/look/ui.md`), as the game builds it with the new art on.
-fn skinned(sheets: &[view::sheets::Sheet], look: bool) -> Atlas {
-    Atlas::with_sheets_skinned(sheets, view::sprites::ATLAS_PAGE_HEIGHT, look)
+/// (`docs/look/ui.md`), as the game builds it with the new art on: its
+/// pictures baked for the scale `--dpi` and `--ui-scale` draw at, as the
+/// game bakes them for its window's.
+fn skinned(a: &Args, sheets: &[view::sheets::Sheet]) -> Atlas {
+    let spec =
+        view::sprites::SkinSpec::at_scale(a.dpi * a.ui_scale, view::sprites::Architectures::ALL);
+    Atlas::with_sheets_spec(
+        sheets,
+        view::sprites::ATLAS_PAGE_HEIGHT,
+        a.look.then_some(spec),
+    )
 }
 
 /// The new art's directory: `look` beside `--assets`, or the checkout's.
@@ -404,9 +412,9 @@ fn render_screen(a: &Args, name: &str) -> Result<(), String> {
     let sheet_dir = a.assets.clone().or_else(view::sheets::default_dir);
     let atlas = if behind {
         let (sheets, _) = load_sheets(a, view::sprites::Architectures::ALL);
-        skinned(&sheets, a.look)
+        skinned(a, &sheets)
     } else {
-        skinned(&[], a.look)
+        skinned(a, &[])
     };
     let input = ShellInput {
         viewport: (a.width as f32, a.height as f32),
@@ -773,7 +781,7 @@ fn run() -> Result<(), String> {
     for e in &errors {
         eprintln!("warning: {e}");
     }
-    let atlas = skinned(&sheets, a.look);
+    let atlas = skinned(&a, &sheets);
     if !atlas.loaded_sets.is_empty() {
         println!("rendered sprite sets: {}", atlas.loaded_sets.join(", "));
     }
