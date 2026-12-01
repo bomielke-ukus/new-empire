@@ -13,7 +13,7 @@ use crate::fx_to_f32;
 use crate::iso;
 use crate::notify::{Notice, NoticeKind};
 use crate::palette::*;
-use crate::scene::SpriteInstance;
+use crate::scene::{look_of, site_stage, SpriteInstance};
 use crate::settings::{pretty, Control, Settings};
 use crate::skin;
 use crate::sprites::{Atlas, Frame, Ink};
@@ -423,6 +423,9 @@ pub struct Hud {
     pub buttons: Vec<Button>,
     /// The hint drawn, if one was.
     pub hint: Option<String>,
+    /// Screen-space sprites drawn after the minimap, over it: the camera's
+    /// view box with the new look's skin (`docs/look/ui.md`).
+    pub over: Vec<SpriteInstance>,
 }
 
 /// Draws screen-space primitives into a sprite list.
@@ -445,6 +448,10 @@ pub struct Painter<'a> {
     skin: bool,
     /// The palette row of the player whose UI this is, for portraits.
     pub owner_row: u8,
+    /// The age and architecture ([`crate::sprites::arch_index`]) of the
+    /// player whose UI this is: the look their command buttons' pictures
+    /// wear, as the world draws their buildings.
+    pub owner_look: (u8, u8),
 }
 
 /// A box, `(x, y, w, h)`.
@@ -452,7 +459,7 @@ type Rect = (f32, f32, f32, f32);
 
 /// [`Painter::button_geometry`]'s answer.
 struct ButtonGeometry {
-    picture: Option<(KindId, u8, Rect)>,
+    picture: Option<(KindId, skin::Look, u8, Rect)>,
     tx: f32,
     right: f32,
     cost_right: f32,
@@ -474,7 +481,60 @@ impl<'a> Painter<'a> {
             s: s.max(0.1),
             skin: atlas.has_skin(),
             owner_row: 0,
+            owner_look: (0, 0),
         }
+    }
+
+    /// The camera's view box on the minimap (`docs/look/ui.md`): `sides`
+    /// are segments in HUD px ([`crate::minimap::view_box`]), drawn as a
+    /// thin cream line with a dark edge either side so that it shows on
+    /// land, water and haze alike, every pixel on the device's grid. Sides
+    /// that run along a pixel row or column (the box on a square map) are
+    /// single bars; any other, a staircase of pixels.
+    pub fn view_box(&mut self, sides: &[crate::minimap::Segment]) {
+        if !self.skin {
+            return;
+        }
+        let s = self.s;
+        let line = (s.round() as i32).max(1);
+        let edge = ((s * 0.8).round() as i32).max(1);
+        let dev = |(x, y): (f32, f32)| ((x * s).round() as i32, (y * s).round() as i32);
+        // A rectangle in device px, in HUD px for the painter.
+        let bar = |p: &mut Painter, x0: i32, y0: i32, x1: i32, y1: i32, c: skin::Rgba| {
+            let f = |v: i32| v as f32 / s;
+            p.fill(f(x0), f(y0), f(x1 - x0), f(y1 - y0), c);
+        };
+        // Each side as the rectangles that make it up, wider by `grow`
+        // all round.
+        let parts = |a: (i32, i32), b: (i32, i32), grow: i32| -> Vec<(i32, i32, i32, i32)> {
+            let (dx, dy) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
+            if dx <= 1 || dy <= 1 {
+                let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+                let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+                return vec![(x0 - grow, y0 - grow, x1 + line + grow, y1 + line + grow)];
+            }
+            let n = dx.max(dy);
+            (0..=n)
+                .map(|i| {
+                    let t = i as f32 / n as f32;
+                    let x = a.0 + ((b.0 - a.0) as f32 * t).round() as i32;
+                    let y = a.1 + ((b.1 - a.1) as f32 * t).round() as i32;
+                    (x - grow, y - grow, x + line + grow, y + line + grow)
+                })
+                .collect()
+        };
+        for (grow, colour) in [(edge, skin::INK), (0, skin::CREAM)] {
+            for &(a, b) in sides {
+                for (x0, y0, x1, y1) in parts(dev(a), dev(b), grow) {
+                    bar(self, x0, y0, x1, y1, colour);
+                }
+            }
+        }
+    }
+
+    /// The atlas the painter draws from.
+    pub fn atlas(&self) -> &'a Atlas {
+        self.atlas
     }
 
     /// Whether the new look's skin paints.
@@ -912,18 +972,30 @@ impl<'a> Painter<'a> {
     }
 
     /// [`Painter::icon`] for the frame filed under `index`.
-    pub fn icon_at(
+    pub fn icon_at(&mut self, kind: KindId, index: u8, rect: Rect, row: u8) -> bool {
+        self.icon_look(kind, skin::Look::default(), index, rect, row)
+    }
+
+    /// [`Painter::icon_at`] for a picture of `look` (`pic` is
+    /// [`skin::PANEL`] and the rest): what a building looks like for its
+    /// owner's architecture and age, or a site's stage.
+    pub fn icon_look(
         &mut self,
         kind: KindId,
-        index: u8,
-        (x, y, w, h): (f32, f32, f32, f32),
+        look: skin::Look,
+        pic: u8,
+        (x, y, w, h): Rect,
         row: u8,
     ) -> bool {
         if !self.skin {
             return false;
         }
         let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
-        let Some(f) = self.atlas.frame_exact(kind, b, index).copied() else {
+        let Some(f) = self
+            .atlas
+            .frame_exact(kind, look.facing(b), look.index(pic))
+            .copied()
+        else {
             return false;
         };
         if f.w <= 1 {
@@ -939,12 +1011,17 @@ impl<'a> Painter<'a> {
     /// The width, HUD px, of the icon filed under `kind` and `index` at
     /// this scale.
     pub fn icon_width(&self, kind: KindId, index: u8) -> Option<f32> {
+        self.icon_look_width(kind, skin::Look::default(), index)
+    }
+
+    /// [`Painter::icon_width`] of a picture of `look`.
+    pub fn icon_look_width(&self, kind: KindId, look: skin::Look, pic: u8) -> Option<f32> {
         if !self.skin {
             return None;
         }
         let b = skin::bucket(self.s).min(skin::ICON_BUCKETS - 1) as u8;
         self.atlas
-            .frame_exact(kind, b, index)
+            .frame_exact(kind, look.facing(b), look.index(pic))
             .filter(|f| f.w > 1)
             .map(|f| f.w as f32 / self.s)
     }
@@ -1047,21 +1124,34 @@ impl<'a> Painter<'a> {
         };
         let lw = self.measure(&b.label, 1.0);
         let cw = self.measure(&b.cost, 1.0);
+        // As the world draws it for this player now, or, for what they
+        // cannot build yet, as it would be built in this age.
+        let look = self.atlas.hud_look(
+            k,
+            self.owner_look.0,
+            self.owner_look.1,
+            skin::STATE_STANDING,
+        );
         let big = self
-            .icon_width(skin::PORTRAIT_ID + k, skin::BIG)
+            .icon_look_width(skin::PORTRAIT_ID + k, look, skin::BIG)
             .map(|w| w.max(18.0))
             .filter(|w| {
                 let t = b.x + 3.0 + w + 4.0;
                 t + lw <= right && t + cw <= cost_right
             });
         if let Some(pw) = big {
-            g.picture = Some((k, skin::BIG, (b.x + 3.0, b.y + 2.0, pw, b.h - 4.0)));
+            g.picture = Some((k, look, skin::BIG, (b.x + 3.0, b.y + 2.0, pw, b.h - 4.0)));
             g.tx = b.x + 3.0 + pw + 4.0;
         } else if self
-            .icon_width(skin::PORTRAIT_ID + k, skin::SMALL_CROP)
+            .icon_look_width(skin::PORTRAIT_ID + k, look, skin::SMALL_CROP)
             .is_some()
         {
-            g.picture = Some((k, skin::SMALL_CROP, (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0)));
+            g.picture = Some((
+                k,
+                look,
+                skin::SMALL_CROP,
+                (b.x + 2.0, b.y + 3.0, 26.0, b.h - 6.0),
+            ));
             g.tx = b.x + 30.0;
         }
         g
@@ -1100,9 +1190,9 @@ impl<'a> Painter<'a> {
         let ink = style.ink();
         let g = self.button_geometry(b, key);
         let (tx, right, kw, cost_right) = (g.tx, g.right, g.kw, g.cost_right);
-        if let Some((k, index, rect)) = g.picture {
+        if let Some((k, look, pic, rect)) = g.picture {
             let row = if b.enabled { self.owner_row } else { 0 };
-            self.icon_at(skin::PORTRAIT_ID + k, index, rect, row);
+            self.icon_look(skin::PORTRAIT_ID + k, look, pic, rect, row);
         }
         let label = self.fit(&b.label, right - tx);
         self.type_in(tx, b.y + 6.0, &label, ink, 1.0);
@@ -2473,6 +2563,7 @@ impl Hud {
         let hover = input.hover.map(|(x, y)| (x / s, y / s));
         let mut p = Painter::scaled(atlas, s);
         p.owner_row = row_for_owner(input.player);
+        p.owner_look = look_of(input.sim, input.player);
         let mut buttons = Vec::new();
         let sim = input.sim;
         let world = sim.world();
@@ -2600,9 +2691,17 @@ impl Hud {
                 // With the skin, its picture in a small framed inset at
                 // the right, under the bar; the lines beside it keep
                 // clear of it (`docs/look/ui.md`).
+                // As the world draws it: its owner's architecture and age,
+                // a site at its stage.
                 let portrait = skin::PORTRAIT_ID + world.kind[i];
+                let (age, arch) = look_of(sim, world.owner[i]);
+                let state = match world.construction[i] {
+                    Some(done) => skin::STATE_STAGE + site_stage(done, info.build_work().max(1)),
+                    None => skin::STATE_STANDING,
+                };
+                let look = p.atlas().hud_look(world.kind[i], age, arch, state);
                 let inset = p
-                    .icon_width(portrait, skin::PANEL)
+                    .icon_look_width(portrait, look, skin::PANEL)
                     .map(|_| {
                         let (iw, ih) = (skin::PANEL_W + 6.0, skin::PANEL_H + 6.0);
                         (left_w - 10.0 - iw, ty, iw, ih)
@@ -2614,8 +2713,9 @@ impl Hud {
                 };
                 if let Some((ix, iy, iw, ih)) = inset {
                     p.boxed(ix, iy, iw, ih, skin::Style::Trough, false);
-                    p.icon_at(
+                    p.icon_look(
                         portrait,
+                        look,
                         skin::PANEL,
                         (ix + 3.0, iy + 3.0, iw - 6.0, ih - 6.0),
                         row_for_owner(world.owner[i]),
@@ -2815,11 +2915,17 @@ impl Hud {
                         }
                         // With the skin, a unit in the queue is its picture.
                         let pictured = match item.item {
-                            Item::Unit(k) => p.icon(
-                                skin::PORTRAIT_ID + k,
-                                (bx + 1.0, sy + 1.0, 20.0, 18.0),
-                                row_for_owner(me),
-                            ),
+                            Item::Unit(k) => {
+                                let (age, arch) = look_of(sim, me);
+                                let look = p.atlas().hud_look(k, age, arch, skin::STATE_STANDING);
+                                p.icon_look(
+                                    skin::PORTRAIT_ID + k,
+                                    look,
+                                    0,
+                                    (bx + 1.0, sy + 1.0, 20.0, 18.0),
+                                    row_for_owner(me),
+                                )
+                            }
                             Item::Tech(_) => false,
                         };
                         if !pictured {
@@ -2840,12 +2946,19 @@ impl Hud {
                 // With the skin, a chip per kind along the foot: its
                 // picture and how many (`docs/look/ui.md`).
                 if p.skinned() {
+                    // One chip for each kind and each look of it (an
+                    // owner's architecture and age).
                     let mut by_kind: Vec<(KindId, usize, u8)> = Vec::new();
                     for s in &selected {
                         let k = world.kind[s.index()];
-                        match by_kind.iter_mut().find(|e| e.0 == k) {
+                        let o = world.owner[s.index()];
+                        let l = look_of(sim, o);
+                        match by_kind
+                            .iter_mut()
+                            .find(|e| e.0 == k && look_of(sim, e.2) == l)
+                        {
                             Some(e) => e.1 += 1,
-                            None => by_kind.push((k, 1, world.owner[s.index()])),
+                            None => by_kind.push((k, 1, o)),
                         }
                     }
                     // Villagers first, then the soldiers in table order.
@@ -2854,7 +2967,11 @@ impl Hud {
                     let mut bx = 10.0;
                     for (k, count, owner) in by_kind {
                         let portrait = skin::PORTRAIT_ID + k;
-                        if p.icon_width(portrait, skin::SMALL_CROP).is_none() {
+                        let (age, arch) = look_of(sim, owner);
+                        let look = p.atlas().hud_look(k, age, arch, skin::STATE_STANDING);
+                        if p.icon_look_width(portrait, look, skin::SMALL_CROP)
+                            .is_none()
+                        {
                             continue;
                         }
                         let (cw, ch) = (30.0, 24.0);
@@ -2862,15 +2979,17 @@ impl Hud {
                             break;
                         }
                         p.boxed(bx, sy, cw, ch, skin::Style::Button, false);
-                        p.icon_at(
+                        p.icon_look(
                             portrait,
+                            look,
                             skin::SMALL_CROP,
                             (bx + 1.0, sy + 1.0, cw - 2.0, ch - 2.0),
                             row_for_owner(owner),
                         );
+                        // The count on a key cap inside the chip's corner.
                         let num = count.to_string();
-                        let nw = p.measure(&num, 1.0).max(5.0) + 4.0;
-                        let (kx, ky) = (bx + cw - nw + 2.0, sy + ch - 9.0);
+                        let nw = p.measure(&num, 1.0).max(5.0) + 6.0;
+                        let (kx, ky) = (bx + cw - nw - 1.0, sy + ch - 12.0);
                         p.boxed(kx, ky, nw, 11.0, skin::Style::Trough, false);
                         let tw = p.measure(&num, 1.0);
                         p.type_in(
@@ -3317,9 +3436,25 @@ impl Hud {
             }
         }
 
+        // The camera's view box over the minimap, with the skin.
+        let mut over = Vec::new();
+        if p.skinned() {
+            let (mw, margin) = (256.0, 16.0);
+            let rect = crate::minimap::MinimapRect::bottom_right((vw, vh), mw, margin);
+            let map = (sim.map().width(), sim.map().height());
+            let mut top = Painter::scaled(atlas, s);
+            top.view_box(&crate::minimap::view_box(input.camera, map, rect));
+            over = top.out;
+        }
         // Everything above is in HUD pixels; the window wants device pixels.
         let mut sprites = p.out;
         if s != 1.0 {
+            for sp in over.iter_mut() {
+                sp.x *= s;
+                sp.y *= s;
+                sp.w *= s;
+                sp.h *= s;
+            }
             for sp in &mut sprites {
                 sp.x *= s;
                 sp.y *= s;
@@ -3337,6 +3472,7 @@ impl Hud {
             sprites,
             buttons,
             hint,
+            over,
         }
     }
 }
@@ -3703,6 +3839,357 @@ mod tests {
             .find(|s| sim.world().kind[s.index()] == kind && sim.world().owner[s.index()] == 0)
             .unwrap()
             .index() as u32
+    }
+
+    /// A skinned atlas of fixture buildings in the Greek and Egyptian
+    /// architectures, each with an early look.
+    fn look_atlas(test: &str) -> Atlas {
+        use crate::sheets::fixture;
+        let sheets: Vec<_> = ["town_center", "house"]
+            .iter()
+            .flat_map(|k| {
+                ["", "_early", "_egyptian", "_egyptian_early"]
+                    .map(|a| fixture::building(test, &format!("{k}{a}")))
+            })
+            .collect();
+        Atlas::with_sheets_skinned(&sheets, crate::sprites::ATLAS_PAGE_HEIGHT, true)
+    }
+
+    /// The HUD for player 0 with `selected` chosen, at a UI scale of 1.
+    fn hud_of(atlas: &Atlas, sim: &Simulation, selected: &[u32]) -> Hud {
+        let camera = Camera::new(sim.map().width(), sim.map().height(), (1280.0, 720.0));
+        hud_seen_by(atlas, sim, selected, &camera)
+    }
+
+    /// [`hud_of`] seen by `camera`.
+    fn hud_seen_by(atlas: &Atlas, sim: &Simulation, selected: &[u32], camera: &Camera) -> Hud {
+        Hud::build(
+            atlas,
+            &HudInput {
+                sim,
+                player: 0,
+                camera,
+                selected,
+                build_mode: None,
+                fps: 60.0,
+                paused: false,
+                speed: 1.0,
+                status: "T0",
+                hover: None,
+                banner: None,
+                ui_scale: 1.0,
+                help: false,
+                targeting: false,
+                defences: false,
+                settings: &DEFAULT_SETTINGS,
+                notices: &[],
+                hint: None,
+                narration: None,
+                flash: [false; 4],
+                perf: None,
+                fresh: &[],
+            },
+        )
+    }
+
+    /// Whether `hud` draws the skin's picture `pic` of `kind` in `look`.
+    fn shows(hud: &Hud, atlas: &Atlas, kind: KindId, look: skin::Look, pic: u8) -> bool {
+        let f = atlas
+            .frame_exact(skin::PORTRAIT_ID + kind, look.facing(0), look.index(pic))
+            .copied()
+            .expect("the look has the picture");
+        hud.sprites
+            .iter()
+            .any(|s| s.page == f.page && s.u == f.x && s.v == f.y)
+    }
+
+    /// An Egyptian (player 0) and a Greek (player 1) with fixtures'
+    /// looks: the Egyptians' early set is slot 9 (architecture 1, early),
+    /// the Greeks' slot 4, and their late sets 5 and 0.
+    fn egyptian_vs_greek(map: sim::MapSpec) -> Simulation {
+        Simulation::new(
+            5,
+            SimConfig {
+                map,
+                civs: vec![sim::Civ::Egyptians, sim::Civ::Greeks],
+                starting_stockpile: [5000; 4],
+                wander: false,
+                ..SimConfig::default()
+            },
+        )
+    }
+
+    /// Whether any of the command buttons' pictures (the big or the small)
+    /// is the skin's picture of `kind` in `look`.
+    fn button_shows(hud: &Hud, atlas: &Atlas, kind: KindId, look: skin::Look) -> bool {
+        [skin::BIG, skin::SMALL_CROP]
+            .into_iter()
+            .any(|pic| shows(hud, atlas, kind, look, pic))
+    }
+
+    /// The HUD's pictures wear the look the world draws
+    /// (`docs/look/ui.md`, "Pictures"): the portrait the look of its
+    /// owner's architecture and age, the buttons the local player's, the
+    /// enemy's building the enemy's; and they change with the age.
+    #[test]
+    fn the_huds_pictures_wear_the_look_the_world_draws() {
+        let atlas = look_atlas("hud-look-pictures");
+        let mut sim = egyptian_vs_greek(sim::MapSpec::default());
+        let look = |kind, age, arch| atlas.hud_look(kind, age, arch, skin::STATE_STANDING);
+        let slot = |l: skin::Look| l.slot;
+        // The slots as the fixtures lay them out.
+        assert_eq!(slot(look(kinds::HOUSE, 0, 1)), 9, "Egyptian, early");
+        assert_eq!(slot(look(kinds::HOUSE, 2, 1)), 5, "Egyptian, late");
+        assert_eq!(slot(look(kinds::HOUSE, 0, 0)), 4, "Greek, early");
+        assert_eq!(slot(look(kinds::HOUSE, 3, 0)), 0, "Greek, late");
+
+        let tc = first_owned(&sim, kinds::TOWN_CENTER);
+        let villager = first_owned(&sim, kinds::VILLAGER);
+        let enemy_tc = sim
+            .world()
+            .slots()
+            .find(|s| {
+                sim.world().kind[s.index()] == kinds::TOWN_CENTER
+                    && sim.world().owner[s.index()] == 1
+            })
+            .unwrap()
+            .index() as u32;
+        let egyptian_early = look(kinds::TOWN_CENTER, 0, 1);
+        let greek_early = look(kinds::TOWN_CENTER, 0, 0);
+        let mine = hud_of(&atlas, &sim, &[tc]);
+        assert!(shows(
+            &mine,
+            &atlas,
+            kinds::TOWN_CENTER,
+            egyptian_early,
+            skin::PANEL
+        ));
+        assert!(!shows(
+            &mine,
+            &atlas,
+            kinds::TOWN_CENTER,
+            skin::Look::default(),
+            skin::PANEL
+        ));
+        // Their building, theirs: the Greeks' early look, not the local
+        // player's.
+        let theirs = hud_of(&atlas, &sim, &[enemy_tc]);
+        assert!(shows(
+            &theirs,
+            &atlas,
+            kinds::TOWN_CENTER,
+            greek_early,
+            skin::PANEL
+        ));
+        assert!(!shows(
+            &theirs,
+            &atlas,
+            kinds::TOWN_CENTER,
+            egyptian_early,
+            skin::PANEL
+        ));
+        // The build menu: the local player's early house.
+        let menu = hud_of(&atlas, &sim, &[villager]);
+        assert!(button_shows(
+            &menu,
+            &atlas,
+            kinds::HOUSE,
+            look(kinds::HOUSE, 0, 1)
+        ));
+        assert!(!button_shows(
+            &menu,
+            &atlas,
+            kinds::HOUSE,
+            look(kinds::HOUSE, 3, 0)
+        ));
+        // A group of buildings: a chip each, in their owners' looks.
+        let group = hud_of(&atlas, &sim, &[tc, enemy_tc]);
+        assert!(shows(
+            &group,
+            &atlas,
+            kinds::TOWN_CENTER,
+            egyptian_early,
+            skin::SMALL_CROP
+        ));
+        assert!(shows(
+            &group,
+            &atlas,
+            kinds::TOWN_CENTER,
+            greek_early,
+            skin::SMALL_CROP
+        ));
+
+        // The Bronze Age: two Stone Age buildings for the Tool Age, two of
+        // the Tool Age for the Bronze.
+        let (sx, sy) = sim.starts()[0];
+        let tc_id = sim
+            .world()
+            .id_at(sim.world().slots().nth(tc as usize).unwrap());
+        let mut dx = 6;
+        for (builds, tech) in [
+            ([kinds::BARRACKS, kinds::STOREHOUSE], sim::tech::AGE_TOOL),
+            ([kinds::ARCHERY_RANGE, kinds::STABLE], sim::tech::AGE_BRONZE),
+        ] {
+            for kind in builds {
+                let fp = kinds::info(kind).footprint as i32;
+                sim.issue(sim::Command {
+                    player: 0,
+                    kind: sim::CommandKind::Spawn {
+                        kind,
+                        pos: sim::nav::building_centre(sx + dx, sy, fp),
+                    },
+                });
+                dx += 5;
+            }
+            sim.step();
+            sim.issue(sim::Command {
+                player: 0,
+                kind: sim::CommandKind::Research {
+                    building: tc_id,
+                    tech,
+                },
+            });
+            for _ in 0..sim::tech::info(tech).unwrap().ticks() + 5 {
+                sim.step();
+            }
+        }
+        assert_eq!(sim.player(0).unwrap().age, sim::Age::Bronze);
+        let late = hud_of(&atlas, &sim, &[tc]);
+        assert!(shows(
+            &late,
+            &atlas,
+            kinds::TOWN_CENTER,
+            atlas.hud_look(kinds::TOWN_CENTER, 2, 1, skin::STATE_STANDING),
+            skin::PANEL
+        ));
+        let late_menu = hud_of(&atlas, &sim, &[villager]);
+        let late_house = atlas.hud_look(kinds::HOUSE, 2, 1, skin::STATE_STANDING);
+        assert_eq!(late_house.slot, 5);
+        assert!(button_shows(&late_menu, &atlas, kinds::HOUSE, late_house));
+        assert!(!button_shows(
+            &late_menu,
+            &atlas,
+            kinds::HOUSE,
+            look(kinds::HOUSE, 0, 1)
+        ));
+    }
+
+    /// With the skin the minimap wears the camera's view box, drawn over
+    /// it (`Hud::over`): inside the diamond, smaller zoomed in, following
+    /// the camera; the old UI has none.
+    #[test]
+    fn the_skins_minimap_wears_the_cameras_view_box() {
+        let atlas = look_atlas("hud-view-box");
+        let sim = Simulation::new(5, SimConfig::default());
+        let (mw, mh) = (sim.map().width(), sim.map().height());
+        let extent = |hud: &Hud| {
+            hud.over
+                .iter()
+                .fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |e, s| {
+                    (
+                        e.0.min(s.x),
+                        e.1.min(s.y),
+                        e.2.max(s.x + s.w),
+                        e.3.max(s.y + s.h),
+                    )
+                })
+        };
+        let mut cam = Camera::new(mw, mh, (1280.0, 720.0));
+        cam.set_zoom_index(1);
+        let wide = extent(&hud_seen_by(&atlas, &sim, &[], &cam));
+        cam.set_zoom_index(4);
+        let hud = hud_seen_by(&atlas, &sim, &[], &cam);
+        let close = extent(&hud);
+        // The diamond: 256 wide, 128 tall, 16 from the corner.
+        let (cx, cy) = (1280.0 - 16.0 - 128.0, 720.0 - 16.0 - 64.0);
+        for e in [wide, close] {
+            assert!(e.0 >= cx - 128.0 - 1.0 && e.2 <= cx + 128.0 + 1.0, "{e:?}");
+            assert!(e.1 >= cy - 64.0 - 1.0 && e.3 <= cy + 64.0 + 1.0, "{e:?}");
+        }
+        assert!(
+            close.2 - close.0 < (wide.2 - wide.0) * 0.6,
+            "{close:?} in {wide:?}"
+        );
+        // It follows the camera.
+        cam.look_at_tile(20.0, 20.0);
+        let moved = extent(&hud_seen_by(&atlas, &sim, &[], &cam));
+        assert!(moved.1 < close.1 - 20.0, "{moved:?} from {close:?}");
+        // The old UI draws none, and everything else is as it was.
+        let plain = hud_seen_by(&Atlas::placeholder(), &sim, &[], &cam);
+        assert!(plain.over.is_empty());
+        assert!(!hud.over.is_empty());
+    }
+
+    /// A construction site's portrait is its current stage's frame, not
+    /// the finished building (`docs/look/ui.md`, "Pictures").
+    #[test]
+    fn a_sites_portrait_is_its_stage() {
+        let atlas = look_atlas("hud-look-site");
+        let mut sim = egyptian_vs_greek(sim::MapSpec {
+            kind: sim::MapKind::Flat,
+            size: 48,
+            players: 2,
+        });
+        for k in 0..4 {
+            sim.issue(sim::Command {
+                player: 0,
+                kind: sim::CommandKind::Spawn {
+                    kind: kinds::VILLAGER,
+                    pos: sim::nav::centre((10 + k, 10)),
+                },
+            });
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let w = sim.world();
+        let builders: Vec<_> = w
+            .slots()
+            .filter(|s| w.kind[s.index()] == kinds::VILLAGER && w.owner[s.index()] == 0)
+            .map(|s| w.id_at(s))
+            .collect();
+        sim.issue(sim::Command {
+            player: 0,
+            kind: sim::CommandKind::Build {
+                kind: kinds::HOUSE,
+                x: 12,
+                y: 13,
+                ids: builders,
+            },
+        });
+        let total = kinds::info(kinds::HOUSE).build_work().max(1);
+        let mut seen = [false; 3];
+        for _ in 0..3000 {
+            sim.step();
+            let w = sim.world();
+            let Some(site) = w
+                .slots()
+                .find(|s| w.kind[s.index()] == kinds::HOUSE && w.construction[s.index()].is_some())
+            else {
+                if seen.iter().any(|&b| b) {
+                    break;
+                }
+                continue;
+            };
+            let i = site.index();
+            let stage = crate::scene::site_stage(w.construction[i].unwrap(), total);
+            let hud = hud_of(&atlas, &sim, &[i as u32]);
+            let look = atlas.hud_look(kinds::HOUSE, 0, 1, skin::STATE_STAGE + stage);
+            assert_eq!(
+                look.state,
+                skin::STATE_STAGE + stage,
+                "the stage has a picture"
+            );
+            assert_eq!(look.slot, 9);
+            assert!(
+                shows(&hud, &atlas, kinds::HOUSE, look, skin::PANEL),
+                "stage {stage}"
+            );
+            let standing = atlas.hud_look(kinds::HOUSE, 0, 1, skin::STATE_STANDING);
+            assert!(!shows(&hud, &atlas, kinds::HOUSE, standing, skin::PANEL));
+            seen[stage as usize] = true;
+        }
+        assert!(seen[0] && seen[2], "stages seen: {seen:?}");
     }
 
     /// With the skin, the selection panel shows what is selected

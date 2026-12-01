@@ -60,12 +60,12 @@ set's own (each set has its stages and rubble), so they follow the look
 the owner's age gives. A building remembered in the fog keeps the age it
 was seen in (`sim::fog::Memory::age`), as before.
 
-Early sets exist for the kinds buildable before the Bronze Age that a
-player sees most (`crates/sim` `kinds.rs`: the Town Center, House,
-Storehouse, Barracks and Dock from the Stone Age, the Farm and Watch Tower
-from the Tool Age); the Archery Range, Stable, Market and Palisade (Tool
-Age) keep their one look. The Egyptian and Mesopotamian farms are already a
-reed-shaded plot on a canal, so they have none: 26 sets.
+Early sets exist for every kind buildable before the Bronze Age
+(`crates/sim` `kinds.rs`: the Town Center, House, Storehouse, Barracks and
+Dock from the Stone Age; the Farm, Watch Tower, Archery Range, Stable and
+Market from the Tool Age). The Palisade is a wall of stakes in every age
+and keeps its one look. The Egyptian and Mesopotamian farms are already a
+reed-shaded plot on a canal, so they have none: 38 sets.
 
 They are built in modules of their own, `tools/look/greek_early.py`,
 `egyptian_early.py`, `mesopotamian_early.py`, `asian_early.py`, on a shared
@@ -87,6 +87,31 @@ shields:
 | house | a one-room hut, wattle yard, goat | a palm-log-roofed box, reed shade, bread oven | a reed hut and a mud store, oven | a round house under a cone of thatch, millet rack, pig |
 | barracks | a stake palisade, a thatched shed | a mud-walled yard, reed shade, cowhide shields | a reed hall, a plain mud yard wall | a rammed-earth yard, thatched shed |
 | tower, dock, farm | log tower, log jetty with a dugout, wattle field | palm-trunk tower, log jetty with a papyrus boat | mud tower with a reed top, reed hall over a reed boat | log tower, jetty with a bamboo raft, millet field |
+| archery range | straw targets before an earth bank revetted with wattle, rag lane markers, a thatched lean-to over a bow rack | targets before an earth butt faced with plain mudbrick, a reed shade on palm posts over the bow rack, a reed mat shooting line | targets before a rounded mud bank, a reed shelter over the bow rack, a reed fence | targets before a rammed-earth bank capped with thatch, a thatched shed over the bow rack, a bamboo fence |
+| stable | a thatched daub byre, horses over wattle half-doors, a rough-rail paddock, a log trough | mudbrick stalls under palm logs, horses over reed half-doors, palm-rail paddock, mud trough | a mud-plastered byre, a little reed hay hall, palm rails, mud trough, the standard | a post-and-daub hall under a thatched hip, a hay shed, bamboo paddock, log trough |
+| market | a thatched store hut, stalls of rough posts under dyed cloths and a hide, goods on mats, a goat | a plain mudbrick store, cloth and hide stalls on palm posts, produce on reed mats, a donkey | a reed store hall, stalls on palm poles, a coracle of fish, a donkey | a round store house, stalls under thatch and dyed cloth, painted pots, a pig |
+
+The Tool Age kinds share their props through `early.py`: a straw target
+on a pole tripod with a ring of the owner's colour, an A-frame bow rack,
+hide quivers banded in the owner's colour, rags on sticks for lane markers
+and signs, a log trough, a stall door with a horse looking out, hay heaps,
+a market stall (rough posts, a split-log counter on stones, a cover of
+dyed cloth, hide or thatch, goods: baskets, pots, fleeces or fish) and a
+mat of goods. None of them smokes; each has three fire points.
+
+Thatch (`early.thatch`) is streaked along its slope: the shader takes a
+horizontal tangent from the surface's normal and stretches its noise down
+the slope, so a gable, a hip, a cone and a lean-to all show straw without
+UVs, with a few weathered patches. Each course's lowest strip is darker
+(the `thatch_dk` point attribute the roof builders write, 1 at the eave),
+so the courses step and the eave reads as a line; a gable's ends carry a
+chevron of thatch over the courses' cut ends, which read black.
+
+The early Egyptian town centre was the smallest of the four beside its
+late look: its upper storey now covers most of the house, with a little
+roof room on top, and the court has a higher wall, a gate of two mud piers
+under a palm-log lintel hung with the owner's cloth, and a taller mast.
+
 
 What they cost (`atlas_memory`, sprite textures in MiB, before and after
 the 26 early sets): Greeks only 130.5 to 143.0, Greeks against Egyptians
@@ -402,6 +427,15 @@ crops are squashed to 35% and 70% of their height in construction 1 and 2,
 so the field grows (they were cut at a share of the field shelter's height,
 which left them whole). Fold it into `stages.py` the next time the units
 are re-exported anyway.
+
+The early modules have one more, `stages_early.py` (imported by `early.py`,
+so only the early sets' hashes cover it): `stages.cut_model` drops a roof
+that mostly faces up or is the roof's colour, but steep thatch is neither
+(its courses are thick slabs pitched past 55 degrees, in a procedural
+material), so the cut sliced it and the 70% frame showed each slab's dark
+underside. Every early thatch roof (a mesh named `roof` in a `thatch`
+material) now goes whole under the same rule as other roofs: above 25% of
+the height or crossing the cut.
 
 ## Memory
 

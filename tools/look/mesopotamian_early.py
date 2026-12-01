@@ -8,6 +8,7 @@ points as mesopotamian.py.
     town_center()  3 x 3    house()       2 x 2
     barracks()     2 x 2    storehouse()  2 x 2
     watch_tower()  1 x 1    dock()        3 x 3 (over water)
+    archery_range() 2 x 2   stable()      2 x 2    market()  2 x 2
 
 (The Mesopotamian farm is a canal plot with a reed hut in every age: no
 early set.)
@@ -295,8 +296,116 @@ def dock(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     return r
 
 
+# ------------------------------------------------------------ archery range
+
+
+def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A shooting ground: straw targets before a long bank of mud,
+    its top rounded off, lanes marked with rags on palm sticks, a reed
+    shelter on palm poles over a rack of bows, a reed fence down the side,
+    quivers and bows on the shooting line."""
+    r = empty("me_early_range", loc, rot_z, parent)
+    _yard(r)
+    z = 0.03
+    box((1.3, 0.24, 0.6), (-0.29, 0.82, z + 0.3), plaster(MUD_LT), parent=r, bevel=0.06, name="wall")
+    for i in range(5):
+        blob(0.14, (-0.82 + i * 0.28, 0.62, z + 0.04), ("earth", "grass_dry", "sand")[i % 3], (1.2, 0.9, 0.6), r,
+             i, 0.25, 1)
+    for i, x in enumerate((-0.7, -0.27, 0.16)):
+        early.target(r, (x, 0.45, z), 0.0, player, 0.21, 3, seed=i, frame_m=mat(PALMWOOD_DK))
+    for i, x in enumerate((-0.92, -0.49, -0.05, 0.38)):
+        early.rag(r, (x, 0.3, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i, pole_m=PALMWOOD_DK)
+    box((1.3, 0.035, 0.008), (-0.27, -0.6, z + 0.006), noisy(REED, 0.1, 12.0), parent=r)
+    early.quiver(r, (-0.62, -0.72, z), player, 0.22)
+    early.quiver(r, (-0.05, -0.72, z), player, -0.18)
+    greek.bow((-0.38, -0.69, z + 0.28), 0.1, r, 0.42, PALMWOOD_DK)
+    # the reed shelter in the +X back corner
+    sx0, sx1, sy0, sy1 = 0.5, 0.94, -0.2, 0.92
+    me.reed_roof(r, sx0, sx1, sy0, sy1, 0.95, rise=0.0, valance=None)
+    cloth(sy1 - sy0, 0.16, mat(player, rough=0.7), (sx1 + 0.0, (sy0 + sy1) / 2, 0.92), pi / 2, r, hang=True,
+          wave=0.01, nx=8)
+    early.bow_rack(r, ((sx0 + sx1) / 2, (sy0 + sy1) / 2, z), 0.0, 0.8, 5, mat(PALMWOOD_DK))
+    reed_fence(r, [(-0.95, 0.6), (-0.95, -0.95)], 0.42, seed=4)
+    jar(r, 0.7, -0.55, z, 0.32)
+    early.hay_heap(r, -0.5, -0.3, z, 0.6, 3)
+    basket((0.3, -0.75, z), r, 0.1, 0, 2)
+    return r
+
+
+# ----------------------------------------------------------------- stable
+
+
+def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A long mud-plastered byre at the back with horses looking out
+    over reed half-doors, a little reed hall of hay on its end, a paddock
+    of palm rails and reed fence with a horse in the owner's blanket, a mud
+    trough, hay heaps."""
+    r = empty("me_early_stable", loc, rot_z, parent)
+    _yard(r)
+    z = 0.03
+    x0, x1, y0, y1 = -0.95, 0.42, 0.38, 0.94
+    zt = mud_walls(r, x0, x1, y0, y1, 0.82, z)
+    reed = noisy(REED_FENCE, 0.12, 14.0)
+    for i, x in enumerate((-0.74, -0.4, -0.06, 0.26)):
+        cm, mn, bl = early.HORSE_COATS[i]
+        early.horse_door(r, x, y0, z, cm, mn, bl, 0.24, 0.6, half=reed, frame_m=mat(PALMWOOD_DK))
+    cloth(1.3, 0.12, mat(player, rough=0.75), (-0.26, y0 - 0.03, zt - 0.02), 0, r, hang=True, wave=0.006, nx=8)
+    early.hay_heap(r, -0.4, 0.66, zt, 0.6, 1)
+    # a reed hay hall on the +X end
+    e = empty("hayhall", (0.72, 0.62, 0), 0.0, r)
+    mudhif(e, -0.22, 0.22, -0.3, 0.3, 0.03, 0.62, None, na=3)
+    early.hay_heap(r, 0.72, 0.2, z, 0.55, 2)
+    # the paddock
+    rail, pst = mat(PALMWOOD), mat(PALMWOOD_DK)
+    greek.fence([(-0.93, 0.25), (-0.93, -0.93), (-0.1, -0.93)], r, 0.44, rail, pst)
+    greek.fence([(0.3, -0.93), (0.93, -0.93), (0.93, -0.05)], r, 0.44, rail, pst)
+    for sx in (-0.1, 0.3):
+        early.post(r, sx, -0.93, 0.62, 0.045, 0.0, pst, fork=True)
+    for (x, y, rz) in ((-0.93, -0.45, pi / 2), (0.6, -0.93, 0.0)):
+        f = greek.face((x, y, 0.44), rz, r)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, f, hang=True, wave=0.01, nx=4)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, f, hang=True, wave=0.01, nx=4)
+    greek._horse((0.58, -0.6, z), -0.6, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    box((0.56, 0.2, 0.18), (-0.45, -0.58, z + 0.09), plaster(MUD_DK), parent=r, bevel=0.04)
+    box((0.46, 0.12, 0.02), (-0.45, -0.58, z + 0.175), mat("water", rough=0.15), parent=r)
+    early.hay_heap(r, -0.55, -0.15, z, 0.7, 4)
+    jar(r, -0.1, -0.7, z, 0.32)
+    me.standard((-0.8, 0.2, z), 1.35, player, r, 0.24, 0.42, seed=7)
+    return r
+
+
+# ----------------------------------------------------------------- market
+
+
+def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A riverside market: a reed store hall at the back, stalls on
+    palm poles under cloths of the owner's colour and a reed shade, baskets
+    of dates and grain, plain jars, fleeces, a coracle of fish, goods on
+    mats, a loaded donkey, a palm."""
+    r = empty("me_early_market", loc, rot_z, parent)
+    _yard(r)
+    z = 0.03
+    small_mudhif(r, -0.92, 0.0, 0.2, 0.92, 0.82, player)
+    for i in range(3):
+        jar(r, 0.15 + 0.15 * i, 0.82, z, 0.36)
+    pm = mat(PALMWOOD)
+    early.stall(r, (0.55, 0.45, z), 0.0, player, 0.66, 0.44, goods=0, seed=1, post_m=pm)
+    early.stall(r, (-0.48, -0.25, z), 0.0, player, 0.7, 0.46, goods=1, seed=2, post_m=pm)
+    early.stall(r, (0.6, -0.3, z), pi / 2, player, 0.6, 0.42, goods=2, seed=3, cover="hide", post_m=pm)
+    early.goods_mat(r, (-0.42, -0.78, z), 0.05, 0.56, 0.3, seed=4, c=REED_FENCE)
+    quffa((0.1, -0.62, z), r, 0.45)
+    for k in range(4):
+        sphere(0.03, (0.04 + 0.04 * k, -0.62, z + 0.1), mat((0.62, 0.66, 0.7), rough=0.35), scale=(2.2, 0.8, 0.6),
+               parent=r, segs=6)
+    import figures
+    figures.donkey((0.15, 0.0, z), -0.5, player, parent=r, seed=1, load=True)
+    palm(r, -0.86, 0.05, z, 1.35, seed=7)
+    early.rag(r, (0.92, -0.92, z), 1.2, player, seed=5, pole_m=PALMWOOD_DK)
+    return r
+
+
 greek.with_fires(globals(), {"house": 3, "town_center": 4, "barracks": 3, "watch_tower": 2, "storehouse": 3,
-                             "dock": 3})
+                             "dock": 3, "archery_range": 3, "stable": 3, "market": 3})
 
 SETS = {
     "house_mesopotamian_early": dict(func="mesopotamian_early.house", cls="MediumBuilding", tiles=2, kwargs={}),
@@ -310,4 +419,8 @@ SETS = {
                                            kwargs={"flags": False}),
     "dock_mesopotamian_early": dict(func="mesopotamian_early.dock", cls="LargeBuilding", tiles=3,
                                     kwargs={"flags": False}, stages="flat", fires=3),
+    "archery_range_mesopotamian_early": dict(func="mesopotamian_early.archery_range", cls="MediumBuilding", tiles=2,
+                                             kwargs={}),
+    "stable_mesopotamian_early": dict(func="mesopotamian_early.stable", cls="MediumBuilding", tiles=2, kwargs={}),
+    "market_mesopotamian_early": dict(func="mesopotamian_early.market", cls="MediumBuilding", tiles=2, kwargs={}),
 }

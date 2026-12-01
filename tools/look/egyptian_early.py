@@ -8,6 +8,7 @@ egyptian.py.
     town_center()  3 x 3    house()       2 x 2
     barracks()     2 x 2    storehouse()  2 x 2
     watch_tower()  1 x 1    dock()        3 x 3 (over water)
+    archery_range() 2 x 2   stable()      2 x 2    market()  2 x 2
 
 (The Egyptian farm is a reed-shaded plot in every age: no early set.)
 """
@@ -159,13 +160,19 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
         box((0.12, 0.03, 0.12), (x, y0 + 0.02, 0.72), M((0.12, 0.08, 0.06)), parent=r)
     box((0.03, 0.13, 0.12), (x1 - 0.02, 0.9, 0.72), M((0.12, 0.08, 0.06)), parent=r)
     # the upper room and its shade
-    ux0, ux1, uy0, uy1 = -1.3, -0.4, 0.75, 1.3
-    zu = block(r, ux0, ux1, uy0, uy1, 0.6, zt, washed())
-    doorway(r, "x", (ux1 - 0.02, 1.0), zt, 0.24, 0.46, None)
-    reed_shade(r, -0.35, 0.42, 0.6, 1.3, zt + 0.62, 0.06, player)
-    eg.hangings(r, -0.3, 0.38, 0.55, zt + 0.6, player, 3, 0.26)
-    lib.attach("smoke", (-0.6, 1.0, zu + 0.08), r)
-    box((0.14, 0.14, 0.12), (-0.6, 1.0, zu + 0.02), mottle(MUD, 0.1, 5.0), parent=r)
+    ux0, ux1, uy0, uy1 = -1.32, -0.18, 0.62, 1.34
+    zu = block(r, ux0, ux1, uy0, uy1, 0.72, zt, washed())
+    doorway(r, "x", (ux1 - 0.02, 1.0), zt, 0.26, 0.5, None)
+    doorway(r, "y", (-0.75, uy0 + 0.03), zt, 0.22, 0.44, player)
+    box((0.12, 0.03, 0.1), (-1.1, uy0 + 0.02, zt + 0.44), M((0.12, 0.08, 0.06)), parent=r)
+    reed_shade(r, -0.12, 0.46, 0.55, 1.3, zt + 0.66, 0.06, player)
+    eg.hangings(r, -0.08, 0.42, 0.5, zt + 0.64, player, 3, 0.28)
+    # a little roof room on the upper storey: the lookout the chief's house
+    # has over the fields
+    zr = block(r, -1.25, -0.85, 0.95, 1.3, 0.42, zu, washed())
+    reed_shade(r, -0.8, -0.3, 0.75, 1.28, zu + 0.48, 0.05, player)
+    lib.attach("smoke", (-0.6, 1.05, zu + 0.08), r)
+    box((0.14, 0.14, 0.12), (-0.6, 1.05, zu + 0.02), mottle(MUD, 0.1, 5.0), parent=r)
     # the low wing on the -X side
     block(r, -1.38, -0.75, -0.85, 0.45, 0.72)
     doorway(r, "x", (-0.77, -0.2), 0.0, 0.26, 0.54, player)
@@ -175,12 +182,15 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     eg.ladder(r, (0.8, 0.62, 0.0), (0.95, 0.85, 0.78), 0.14)
     # the court wall
     wm = mottle(MUD, 0.1, 4.0)
-    eg._yard_wall(r, -0.7, -E, 0.05, -E, 0.42, wm)
-    eg._yard_wall(r, 0.55, -E, E, -E, 0.42, wm)
-    eg._yard_wall(r, E, -E, E, 0.15, 0.42, wm)
+    eg._yard_wall(r, -0.7, -E, 0.05, -E, 0.58, wm)
+    eg._yard_wall(r, 0.55, -E, E, -E, 0.58, wm)
+    eg._yard_wall(r, E, -E, E, 0.15, 0.58, wm)
+    # the gate: two plain mud piers, a palm-log lintel hung with the cloth
     for x in (0.05, 0.55):
-        box((0.14, 0.14, 0.6), (x, -E, 0.3), mud(), parent=r)
-        cyl(0.07, 0.04, (x, -E, 0.62), M(MUD_DK), parent=r, segs=8)
+        eg.loft([(0.22, 0.22, 0), (0.18, 0.18, 1.02)], mud(), (x, -E, 0.0), r)
+        cyl(0.09, 0.05, (x, -E, 1.04), M(MUD_DK), parent=r, segs=8)
+    cyl(0.04, 0.74, (0.3, -E, 0.96), PALM_LOG, rot=(0, pi / 2, 0), parent=r, segs=7)
+    box((0.36, 0.012, 0.26), (0.3, -E - 0.045, 0.8), M(player), parent=r)
     # the court: a reed shade, the oven, jars, sacks, a palm
     reed_shade(r, 0.3, 1.2, -0.9, -0.15, 0.78, 0.08, player)
     mat_reed(r, 0.75, -0.52, 0.0, 0.8, 0.66, ("straw", "thatch"))
@@ -194,7 +204,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     palm(r, -1.15, -1.15, 1.7, seed=4)
     palm(r, 1.2, -0.05, 1.5, seed=5, lean=(-0.05, 0.08))
     goat(r, (-0.05, -0.95, 0.0), 2.2)
-    flagpole(r, -0.2, -0.62, 2.3, player, 0.0, 0.04, (0.7, 0.24), kind="banner", seed=2, c=PALM_LOG, flags=flags)
+    flagpole(r, -0.2, -0.62, 2.7, player, 0.0, 0.045, (0.7, 0.24), kind="banner", seed=2, c=PALM_LOG, flags=flags)
     return r
 
 
@@ -395,8 +405,132 @@ def dock(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     return r
 
 
+# ------------------------------------------------------------ archery range
+
+
+def archery_range(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+    """2 x 2. A shooting yard: straw targets before a bank of earth faced
+    with plain mudbrick, a reed shade on palm posts against a mud wall over
+    a rack of bows, lanes marked with rags on sticks, a reed mat at the
+    shooting line with quivers and spent arrows."""
+    r = empty("eg_early_range", loc, rot_z, parent)
+    pad(r, 2, 2)
+    # the butt: earth heaped behind a low plain mud wall
+    eg.loft([(1.8, 0.34, 0, 0.08, 0.76), (1.7, 0.18, 0.44, 0.08, 0.8)], mottle("earth", 0.12, 4.0), (0, 0, 0.02),
+            r)
+    box((1.8, 0.1, 0.56), (0.08, 0.92, 0.28), mud(), parent=r)
+    cyl(0.05, 1.8, (0.08, 0.92, 0.56), mottle(MUD, 0.1, 4.0), rot=(0, pi / 2, 0), parent=r, segs=8)
+    for i, x in enumerate((-0.3, 0.22, 0.72)):
+        eg.target(r, x, 0.42, 0.02, player, rz=0.0 if i != 2 else 0.2, s=0.9, arrows=2 + i, seed=i)
+    # the shade on the left
+    x0, x1, y0, y1 = -0.96, -0.5, -0.7, 0.42
+    box((0.1, y1 - y0, 0.9), (x0 + 0.05, (y0 + y1) / 2, 0.45), mud(), parent=r)
+    for y in (y0 + 0.05, y1 - 0.05):
+        eg.post(r, x1, y, 0.9, 0.04, c=PALM_LOG)
+    eg.reed_roof(r, x0 - 0.02, y0 - 0.04, x1 + 0.08, y1 + 0.04, 1.0, 0.9, axis="x", edge=player)
+    early.bow_rack(r, (x0 + 0.24, (y0 + y1) / 2, 0.0), 0.0, 0.8, 5, PALM_LOG)
+    for i, y in enumerate((-0.55, 0.25)):
+        early.quiver(r, (x1 - 0.06, y, 0.0), player, 0.12, pi / 2)
+    jar(r, x1 + 0.08, -0.15, 0.0, 0.8, "terracotta")
+    # lanes and the shooting line
+    for i, x in enumerate((-0.42, 0.0, 0.46, 0.94)):
+        early.rag(r, (x, 0.25, 0.02), 0.72 if i % 3 else 0.86, player, seed=i, pole_m=PALM_LOG)
+    mat_reed(r, 0.25, -0.7, 0.02, 1.2, 0.22, ("straw", "thatch"))
+    early.quiver(r, (-0.25, -0.86, 0.0), player, 0.2)
+    early.quiver(r, (0.7, -0.86, 0.0), player, -0.15)
+    _greek.bow((0.2, -0.8, 0.3), 0.0, r, 0.42, PALM_LOG)
+    for k in range(5):
+        x, y = 0.0 + 0.2 * k, 0.05 + 0.04 * (k % 3)
+        rod((x, y, 0.02), (x - 0.05, y - 0.22, 0.12), 0.005, "wood", r, segs=3)
+    hay(r, -0.25, -0.3, 0.0, 0.45, 3)
+    return r
+
+
+# ----------------------------------------------------------------- stable
+
+
+def stable(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+    """2 x 2. A row of mudbrick stalls under a palm-log roof at the back,
+    horses looking out over reed half-doors beneath a reed shade; a paddock
+    of palm rails with a horse in the owner's blanket, a mud trough, hay,
+    a palm."""
+    r = empty("eg_early_stable", loc, rot_z, parent)
+    pad(r, 2, 2, "earth")
+    x0, x1, y0, y1 = -0.95, 0.6, 0.4, 0.95
+    zt = block(r, x0, x1, y0, y1, 0.9)
+    reed = stripemat((REED, tint(REED, 0.8), tint(REED, 1.1)), 0.03, "h")
+    for i, x in enumerate((-0.72, -0.34, 0.04, 0.4)):
+        cm, mn, bl = early.HORSE_COATS[i]
+        early.horse_door(r, x, y0 + 0.03, 0.0, cm, mn, bl, 0.26, 0.62, half=reed, frame_m=M(PALM_LOG))
+    box((1.5, 0.012, 0.1), (-0.17, y0 - 0.008, 0.8), M(player), parent=r)
+    hay(r, -0.5, 0.6, zt, 0.6, 1)
+    # hay against the +X end
+    hay(r, 0.8, 0.7, 0.0, 0.8, 2)
+    hay(r, 0.82, 0.35, 0.0, 0.6, 5)
+    # the paddock
+    pm = M(PALM_LOG)
+    for (xa, ya, xb, yb) in ((-0.92, -0.92, -0.1, -0.92), (0.3, -0.92, 0.92, -0.92), (0.92, -0.92, 0.92, 0.15),
+                             (-0.92, -0.92, -0.92, 0.1)):
+        n = max(2, int(round(math.hypot(xb - xa, yb - ya) / 0.38)) + 1)
+        for i in range(n):
+            t = i / (n - 1)
+            rod((xa + (xb - xa) * t, ya + (yb - ya) * t, 0), (xa + (xb - xa) * t, ya + (yb - ya) * t, 0.6),
+                0.026, LOG_DK, r, segs=6)
+        for zz in (0.3, 0.55):
+            rod((xa, ya, zz), (xb, yb, zz), 0.02, pm, r, segs=5)
+    for (x, y, rz) in ((-0.92, -0.45, pi / 2), (0.6, -0.92, 0.0)):
+        e = _greek.face((x, y, 0.55), rz, r)
+        _greek.cloth(0.3, 0.22, M(player), (0, -0.025, 0.0), 0, e, hang=True, wave=0.01, nx=4)
+        _greek.cloth(0.3, 0.22, M(player), (0, 0.025, 0.0), pi, e, hang=True, wave=0.01, nx=4)
+    eg.horse(r, (0.6, -0.6, 0), -0.55, coat=(0.36, 0.22, 0.13), cloth=M(player))
+    box((0.6, 0.22, 0.2), (-0.42, -0.55, 0.1), mud(), parent=r)
+    box((0.5, 0.13, 0.02), (-0.42, -0.55, 0.19), mat(lib.PAL["water"], rough=0.12), parent=r)
+    hay(r, -0.5, -0.15, 0.0, 0.55, 4)
+    jar(r, 0.0, -0.75, 0.0, 0.8, "terracotta")
+    early.rag(r, (-0.92, 0.25, 0.0), 1.2, player, seed=6, pole_m=PALM_LOG)
+    return r
+
+
+# ----------------------------------------------------------------- market
+
+
+def market(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
+    """2 x 2. A market by the river: a plain mudbrick store at the back
+    with jars on its roof, stalls under cloths of the owner's colour and a
+    reed shade, produce in baskets on reed mats, jars of oil and beer, a
+    donkey with panniers, a palm."""
+    r = empty("eg_early_market", loc, rot_z, parent)
+    pad(r, 2, 2)
+    x0, x1, y0, y1 = -0.95, -0.05, 0.4, 0.95
+    zt = block(r, x0, x1, y0, y1, 0.82)
+    doorway(r, "y", (-0.5, y0 + 0.025), 0.0, 0.28, 0.58, player)
+    for i, (x, y) in enumerate(((-0.8, 0.7), (-0.6, 0.78), (-0.3, 0.65))):
+        jar(r, x, y, zt, 0.7, "terracotta")
+    basket(r, -0.2, 0.82, zt, 0.7, (0.6, 0.26, 0.1))
+    # a reed shade at the back right over sacks of grain
+    reed_shade(r, 0.15, 0.94, 0.4, 0.94, 0.9, 0.08, player)
+    for i in range(5):
+        sack(r, 0.3 + 0.16 * (i % 3), 0.62 + 0.16 * (i // 3), 0.0, 0.85, ("linen", "wool")[i % 2])
+    # stalls
+    early.stall(r, (-0.45, -0.05, 0.0), 0.0, player, 0.7, 0.46, goods=0, seed=2, post_m=M(PALM_LOG))
+    early.stall(r, (0.6, -0.25, 0.0), pi / 2, player, 0.6, 0.42, goods=1, seed=3, post_m=M(PALM_LOG))
+    early.stall(r, (0.2, 0.18, 0.0), 0.0, player, 0.5, 0.36, goods=3, seed=4, cover="hide", post_m=M(PALM_LOG))
+    # produce on mats
+    mat_reed(r, -0.5, -0.66, 0.0, 0.64, 0.4, ("straw", "thatch"))
+    for i, (bx, by, fill) in enumerate(((-0.7, -0.6, "flower_red"), (-0.48, -0.72, (0.42, 0.20, 0.10)),
+                                        (-0.28, -0.6, "wheat"))):
+        basket(r, bx, by, 0.012, 0.8, fill)
+    for i, (x, y) in enumerate(((0.05, -0.75), (0.18, -0.85))):
+        jar(r, x, y, 0.0, 0.85, "terracotta")
+    import figures as F
+    F.donkey((0.25, -0.5, 0.0), math.pi * 0.95, player, parent=r, seed=1, load=True)
+    palm(r, -0.88, -0.88, 1.3, seed=8)
+    early.rag(r, (0.92, -0.92, 0.0), 1.2, player, seed=5, pole_m=PALM_LOG)
+    return r
+
+
 _greek.with_fires(globals(), {"house": 3, "town_center": 4, "barracks": 3, "watch_tower": 2, "storehouse": 3,
-                              "dock": 3})
+                              "dock": 3, "archery_range": 3, "stable": 3, "market": 3})
 
 SETS = {
     "house_egyptian_early": dict(func="egyptian_early.house", cls="MediumBuilding", tiles=2, kwargs={}),
@@ -409,4 +543,8 @@ SETS = {
                                        kwargs={"flags": False}),
     "dock_egyptian_early": dict(func="egyptian_early.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False},
                                 stages="flat", fires=3),
+    "archery_range_egyptian_early": dict(func="egyptian_early.archery_range", cls="MediumBuilding", tiles=2,
+                                         kwargs={}),
+    "stable_egyptian_early": dict(func="egyptian_early.stable", cls="MediumBuilding", tiles=2, kwargs={}),
+    "market_egyptian_early": dict(func="egyptian_early.market", cls="MediumBuilding", tiles=2, kwargs={}),
 }

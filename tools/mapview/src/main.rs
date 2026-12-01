@@ -996,6 +996,7 @@ fn run() -> Result<(), String> {
         }
         let hud = Hud::build(&atlas, &input(hover));
         scene.ui = hud.sprites;
+        scene.over = hud.over;
         // The marks at the screen's edge for an attack out of view.
         scene
             .ui
@@ -1029,6 +1030,8 @@ fn run() -> Result<(), String> {
             &Minimap::render_marked_in(&sim, viewer, &marks, a.look),
             rect,
         );
+        // The camera's view box (the new look's skin), over the minimap.
+        raster::draw_sprites(&mut img, &cam, &atlas, &palette, &scene.over);
     }
     save(&a.out, img.width, img.height, &img.to_bytes())?;
     println!(

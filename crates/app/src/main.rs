@@ -1690,6 +1690,7 @@ impl App {
             },
         );
         scene.ui.extend(hud.sprites.iter().cloned());
+        scene.over.extend(hud.over.iter().cloned());
         self.hud = hud;
 
         // The match decided brings the results up once ([GD-WIN-01]), and
@@ -1895,6 +1896,7 @@ impl App {
         let scene = Scene {
             sprites,
             ui: screen.sprites.clone(),
+            over: Vec::new(),
         };
         self.hud = Hud::default();
         self.count_frame(now);

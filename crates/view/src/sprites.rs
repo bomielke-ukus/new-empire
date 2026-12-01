@@ -1043,6 +1043,31 @@ impl Atlas {
             .map(|&i| &self.frames[i])
     }
 
+    /// The look the HUD's pictures of `kind` take for an owner of
+    /// architecture `arch` in `age`, as the world draws it
+    /// ([`Atlas::variant`]); `state` is the building's
+    /// ([`crate::skin::STATE_STANDING`] or a stage of a site). A
+    /// state the look has no picture for is the building standing, and a
+    /// look with no picture the kind's first.
+    pub fn hud_look(&self, kind: KindId, age: u8, arch: u8, state: u8) -> crate::skin::Look {
+        use crate::skin::{Look, PANEL, PORTRAIT_ID};
+        let slot = hud_slot(self.variant(kind, age, arch)).map_or(0, |(_, s)| s);
+        [
+            Look { slot, state },
+            Look {
+                slot,
+                state: crate::skin::STATE_STANDING,
+            },
+            Look::default(),
+        ]
+        .into_iter()
+        .find(|l| {
+            self.frame_exact(PORTRAIT_ID + kind, l.facing(0), l.index(PANEL))
+                .is_some()
+        })
+        .unwrap_or_default()
+    }
+
     /// Whether the new look's UI skin is on the colour pages
     /// ([`Atlas::with_sheets_skinned`]).
     pub fn has_skin(&self) -> bool {
@@ -1694,28 +1719,72 @@ fn skyline(
     (out, pages.len() as u32, used.last().copied().unwrap_or(0))
 }
 
+/// The kind and the HUD look slot ([`crate::skin::Look::slot`]) a colour
+/// set's id stands for: the kind itself is slot 0; an age's set of an
+/// architecture is `architecture * 5 + age`, the early one `+ 4`.
+fn hud_slot(id: KindId) -> Option<(KindId, u8)> {
+    let split = |n: KindId| (n % 500, n / 500);
+    match id {
+        0..1000 => Some((id, 0)),
+        EARLY_LOOK_BASE..AGE_VARIANT_BASE => {
+            let (kind, arch) = split(id - EARLY_LOOK_BASE);
+            (arch < 4).then_some((kind, arch as u8 * 5 + EARLY))
+        }
+        _ if (AGE_VARIANT_BASE..AGE_VARIANT_BASE + 16 * 500).contains(&id) => {
+            let (kind, n) = split(id - AGE_VARIANT_BASE);
+            Some((kind, (n / 4) as u8 * 5 + (n % 4) as u8))
+        }
+        _ => None,
+    }
+}
+
 /// Adds the UI skin's frames (`crate::skin::frames`) to the colour frames
 /// to be packed, its icons and portraits made from the colour frames
-/// already there: each kind's still idle frame, a unit's facing the camera.
+/// already there: each look's still idle frame, a unit's facing the
+/// camera, and a building's construction stages. One source for each kind of
+/// each look the atlas holds (`docs/look/ui.md`, "Pictures").
 fn push_skin(colour: &mut Vec<ColourEntry>) {
-    let sources: Vec<crate::skin::Source> = crate::skin::source_kinds()
+    use crate::skin::{Look, STATE_STAGE};
+    let wanted = crate::skin::source_kinds();
+    // The entry each (kind, look) is pictured from: the idle frame facing
+    // the viewer (first of 0, 7, 1, else any); a stage or rubble's own.
+    let mut chosen: std::collections::BTreeMap<(KindId, Look), (u8, usize)> = Default::default();
+    for (n, e) in colour.iter().enumerate() {
+        if e.shadow || e.index > 2 {
+            continue;
+        }
+        let Some((kind, slot)) = hud_slot(e.kind).filter(|(k, _)| wanted.contains(k)) else {
+            continue;
+        };
+        let (state, rank) = match (e.anim, e.index) {
+            (Anim::Idle, 0) => (
+                crate::skin::STATE_STANDING,
+                [0, 7, 1].iter().position(|&f| f == e.facing).unwrap_or(3) as u8,
+            ),
+            (Anim::Construction, i) => (STATE_STAGE + i, e.facing),
+            _ => continue,
+        };
+        let key = (kind, Look { slot, state });
+        match chosen.get(&key) {
+            Some(&(r, _)) if r <= rank => {}
+            _ => {
+                chosen.insert(key, (rank, n));
+            }
+        }
+    }
+    let sources: Vec<crate::skin::Source> = chosen
         .into_iter()
-        .filter_map(|kind| {
-            let still = |e: &&ColourEntry| {
-                e.kind == kind && e.anim == Anim::Idle && e.index == 0 && !e.shadow
-            };
-            let e = [0, 7, 1]
-                .iter()
-                .find_map(|&f| colour.iter().filter(still).find(|e| e.facing == f))
-                .or_else(|| colour.iter().find(still))?;
-            Some(crate::skin::Source {
+        .map(|((kind, look), (_, n))| {
+            let e = &colour[n];
+            crate::skin::Source {
                 kind,
+                look,
                 w: e.canvas.w,
                 h: e.canvas.h,
                 anchor: e.canvas.anchor,
                 rgba: e.canvas.rgba.clone(),
                 mask: e.canvas.mask.clone(),
-            })
+            }
         })
         .collect();
     for f in crate::skin::frames(&sources) {
@@ -4071,6 +4140,30 @@ mod tests {
             }
         }
         assert_eq!(a.loaded_sets, old.loaded_sets);
+    }
+
+    /// The HUD's look slots are the ids' own: the kind itself 0, an age of
+    /// an architecture `architecture * 5 + age`, the early look `+ 4`.
+    #[test]
+    fn a_looks_hud_slot_is_its_architecture_and_age() {
+        assert_eq!(hud_slot(kinds::HOUSE), Some((kinds::HOUSE, 0)));
+        for arch in 0..4u8 {
+            assert_eq!(
+                hud_slot(look_id(kinds::TEMPLE, EARLY, arch)),
+                Some((kinds::TEMPLE, arch * 5 + EARLY))
+            );
+            for age in 0..4u8 {
+                if arch + age > 0 {
+                    assert_eq!(
+                        hud_slot(look_id(kinds::BARRACKS, age, arch)),
+                        Some((kinds::BARRACKS, arch * 5 + age))
+                    );
+                }
+            }
+        }
+        assert_eq!(hud_slot(TREE_LOOK + 3), None);
+        // Every slot is a frame index's high bits, with room for the picture.
+        const { assert!(3 * 5 + EARLY < 64) };
     }
 
     /// An early look (`docs/look/buildings.md`, "Which look"): a colour set

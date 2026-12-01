@@ -116,12 +116,12 @@ def _thatch_mat(rgb, amt, scale, key):
         pm.inputs["To Min"].default_value = 0.84
         pm.inputs["To Max"].default_value = 1.08
         nt.links.new(patch.outputs["Fac"], pm.inputs["Value"])
-        # the courses' dark eaves: 1 - 0.5 * thatch_dk
+        # the courses' dark eaves: 1 - 0.58 * thatch_dk
         at = nt.nodes.new("ShaderNodeAttribute")
         at.attribute_name = THATCH_ATTR
         dk = nt.nodes.new("ShaderNodeMapRange")
         dk.inputs["To Min"].default_value = 1.0
-        dk.inputs["To Max"].default_value = 0.5
+        dk.inputs["To Max"].default_value = 0.42
         nt.links.new(at.outputs["Fac"], dk.inputs["Value"])
         f = nt.nodes.new("ShaderNodeMath")
         f.operation = "MULTIPLY"
@@ -169,7 +169,7 @@ def logwood(c=LOG):
 # --- roofs ------------------------------------------------------------------
 
 
-def _slab(parent, a0, a1, b0, b1, th, m, name="roof", band=0.07):
+def _slab(parent, a0, a1, b0, b1, th, m, name="roof", band=0.09):
     """A thick quad: the top face a0 a1 b1 b0 (eave a, ridge b), pushed down
     along its normal by `th`; a strip `band` wide along the eave is shaded
     dark (thatch_dk)."""
@@ -209,6 +209,15 @@ def thatch_gable(length, span, h, loc, parent, axis="x", over=0.16, th=0.09, c=T
             Lk = L + 0.014 * k      # each course a little longer: no two end faces coplanar
             _slab(e, (-Lk, y0, z0), (Lk, y0, z0), (-Lk, 0.0, h + 0.03), (Lk, 0.0, h + 0.03), th,
                   thatch(tint(c, f)))
+    # the gable ends: the courses' cut ends, where the two slopes cross
+    # under the ridge, read black; a chevron of thatch closes them
+    d = th * 1.25 + layers * 0.022
+    for sx in (-1, 1):
+        x = sx * (L + 0.014 * (layers - 1) + 0.004)
+        ye, ze = Y + over, -over * a
+        vs = [(x, -ye, ze), (x, 0.0, h + 0.03), (x, ye, ze), (x, ye, ze - d), (x, 0.0, h + 0.03 - d * 1.4),
+              (x, -ye, ze - d)]
+        mesh(vs, [(0, 1, 4, 5), (1, 2, 3, 4)], thatch(tint(c, 0.8)), parent=e, name="roof")
     if ridge:
         cyl(0.075, 2 * L + 0.08, (0, 0, h + 0.06), thatch(tint(c, 0.72), "x"), rot=(0, pi / 2, 0),
             parent=e, segs=10, name="roof")
@@ -225,7 +234,7 @@ def thatch_gable(length, span, h, loc, parent, axis="x", over=0.16, th=0.09, c=T
 
 
 def thatch_hip(sx, sy, h, loc, parent, over=0.16, ridge_frac=0.4, th=0.08, c=THATCH, layers=2, rot_z=0.0,
-               seed=0, band=0.07):
+               seed=0, band=0.09):
     """A thatched hip roof over an sx x sy rectangle (eaves at loc.z), its
     ridge along local X `ridge_frac` of the length; layers step as in
     thatch_gable. ridge_frac 0 makes a pyramid."""
@@ -269,7 +278,7 @@ def thatch_hip(sx, sy, h, loc, parent, over=0.16, ridge_frac=0.4, th=0.08, c=THA
     return e
 
 
-def _cone_course(x, y, z0, rr, hh, segs, m, parent, band=0.07):
+def _cone_course(x, y, z0, rr, hh, segs, m, parent, band=0.09):
     """One course of a conical thatch: a solid cone of radius rr and height
     hh standing at z0, its eave band shaded dark (thatch_dk)."""
     f = min(0.4, band / max(hypot(rr, hh), 1e-3))
@@ -288,7 +297,7 @@ def _cone_course(x, y, z0, rr, hh, segs, m, parent, band=0.07):
     return ob
 
 
-def thatch_cone(r, h, loc, parent, c=THATCH, layers=3, over=0.0, knot=True, segs=20, seed=0, band=0.07):
+def thatch_cone(r, h, loc, parent, c=THATCH, layers=3, over=0.0, knot=True, segs=20, seed=0, band=0.09):
     """A conical thatched roof of radius r (with its overhang) and height h,
     its eave at loc.z: stepped courses and a bound top-knot."""
     x, y, z = loc

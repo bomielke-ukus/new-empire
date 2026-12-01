@@ -101,6 +101,21 @@ fn arch_of(sim: &Simulation, p: sim::PlayerId) -> u8 {
         .map_or(0, |c| sprites::arch_index(c.info().architecture))
 }
 
+/// The age and architecture of player `p`: the pair the world's buildings
+/// of theirs are looked up by (`Atlas::variant`), and the HUD's pictures.
+pub(crate) fn look_of(sim: &Simulation, p: sim::PlayerId) -> (u8, u8) {
+    (
+        sim.player(p).map_or(0, |pl| pl.age.index() as u8),
+        arch_of(sim, p),
+    )
+}
+
+/// The construction stage (0 to 2) a site `done` of `total` work along
+/// shows (`docs/03` §6.2).
+pub(crate) fn site_stage(done: u32, total: u32) -> u8 {
+    (done / (total / 3).max(1)).min(2) as u8
+}
+
 /// A building the player is about to place.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ghost {
@@ -153,6 +168,9 @@ pub struct Scene {
     pub sprites: Vec<SpriteInstance>,
     /// Screen-space sprites (the HUD), drawn after the world in order.
     pub ui: Vec<SpriteInstance>,
+    /// Screen-space sprites drawn after the minimap, over it: the
+    /// camera's view box (`docs/look/ui.md`).
+    pub over: Vec<SpriteInstance>,
 }
 
 impl Scene {
@@ -246,10 +264,8 @@ impl Scene {
             }
             // A site rises in three stages (`docs/03` §6.2): pegs, then the
             // building's lower half, then most of it, then the building.
-            let stage = world.construction[i].map(|done| {
-                let total = info.build_work().max(1);
-                (done / (total / 3).max(1)).min(2)
-            });
+            let stage =
+                world.construction[i].map(|done| site_stage(done, info.build_work().max(1)) as u32);
             // Buildings and villagers wear their owner's age.
             let age = sim
                 .player(world.owner[i])
@@ -731,6 +747,7 @@ impl Scene {
         Scene {
             sprites,
             ui: Vec::new(),
+            over: Vec::new(),
         }
     }
 }

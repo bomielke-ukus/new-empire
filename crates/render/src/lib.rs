@@ -1014,6 +1014,12 @@ impl Renderer {
             .map(to_gpu)
             .chain(scene.ui.iter().map(to_gpu))
             .collect();
+        // What is drawn over the minimap goes on the end, after it.
+        let under = gpu.len();
+        let gpu: Vec<SpriteGpu> = gpu
+            .into_iter()
+            .chain(scene.over.iter().map(to_gpu))
+            .collect();
         if gpu.len() > self.instance_capacity {
             self.instance_capacity = gpu.len().next_power_of_two();
             self.instances = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1091,11 +1097,11 @@ impl Renderer {
                 pass.draw_indexed(0..chunk.index_count, 0, 0..1);
             }
 
-            if !gpu.is_empty() {
+            if under > 0 {
                 pass.set_pipeline(&self.sprite_pipeline);
                 pass.set_bind_group(1, &self.sprite_bg, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..6, 0..gpu.len() as u32);
+                pass.draw(0..6, 0..under as u32);
             }
 
             if draw_minimap {
@@ -1105,6 +1111,14 @@ impl Renderer {
                     pass.set_vertex_buffer(0, self.ui_vertices.slice(..));
                     pass.draw(0..6, 0..1);
                 }
+            }
+
+            // Over the minimap: the camera's view box.
+            if gpu.len() > under {
+                pass.set_pipeline(&self.sprite_pipeline);
+                pass.set_bind_group(1, &self.sprite_bg, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..6, under as u32..gpu.len() as u32);
             }
         }
         queue.submit(Some(encoder.finish()));

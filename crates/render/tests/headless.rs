@@ -700,6 +700,7 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
             tall,
         ],
         ui: vec![sprite(8.0, 8.0, 255, true)],
+        over: Vec::new(),
     };
     let gpu = {
         let target = target(&device, format, w, h);

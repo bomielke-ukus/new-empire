@@ -7,7 +7,8 @@ grew from. Same kinds, footprints, props and attachment points as greek.py.
     town_center()  3 x 3    house()       2 x 2
     barracks()     2 x 2    storehouse()  2 x 2
     watch_tower()  1 x 1    dock()        3 x 3 (over water)
-    farm()         2 x 2 (flat)
+    farm()         2 x 2 (flat)  archery_range() 2 x 2
+    stable()       2 x 2         market()        2 x 2
 """
 import random
 from math import cos, pi, sin
@@ -482,8 +483,139 @@ def farm(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, ripe=True):
     return r
 
 
+# ------------------------------------------------------------ archery range
+
+
+def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A shooting ground: three straw targets before a bank of earth
+    and turf revetted with wattle at the back, lanes marked by sticks with
+    rags of the owner's colour, a log for the shooting line with quivers
+    and bows on it, and a thatched lean-to over a rack of bows."""
+    r = empty("gr_early_range", loc, rot_z, parent)
+    _yard(r)
+    z = 0.03
+    # the bank: earth heaped behind a wattle revetment
+    for i in range(6):
+        blob(0.2, (-0.86 + i * 0.26, 0.82, z + 0.12), ("earth", "grass_dry", "earth")[i % 3], (1.3, 0.9, 1.1), r,
+             i, 0.2, 1)
+    wattle([(-0.95, 0.66), (0.4, 0.66)], r, 0.5, seed=3)
+    for i in range(4):
+        blob(0.13, (-0.8 + i * 0.36, 0.56, z + 0.03), ("grass", "grass_dry")[i % 2], (1.3, 0.9, 0.5), r, 10 + i,
+             0.25, 1)
+    for i, x in enumerate((-0.72, -0.3, 0.12)):
+        early.target(r, (x, 0.42, z), 0.0, player, 0.21, 3, seed=i)
+    # lanes: sticks with rags; the shooting line a log on the ground
+    for i, x in enumerate((-0.92, -0.51, -0.09, 0.32)):
+        early.rag(r, (x, 0.3, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i)
+        cyl(0.012, 0.012, (x, -0.1, z), LOG_DK, parent=r, segs=5)
+    log_beam(r, (-0.9, -0.62, z + 0.05), (0.35, -0.62, z + 0.05), 0.05)
+    early.quiver(r, (-0.62, -0.72, z), player, 0.25)
+    early.quiver(r, (-0.05, -0.72, z), player, -0.2)
+    greek.bow((-0.38, -0.69, z + 0.28), 0.1, r, 0.42, LOG_DK)
+    # the lean-to in the +X back corner, a bow rack under it
+    sx0, sx1, sy0, sy1 = 0.56, 0.94, 0.0, 0.94
+    for y in (sy0 + 0.05, (sy0 + sy1) / 2, sy1 - 0.05):
+        post(r, sx1 - 0.04, y, 0.78, 0.035, z)
+        post(r, sx0 + 0.04, y, 1.04, 0.035, z)
+    log_beam(r, (sx1 - 0.04, sy0 - 0.05, z + 0.78), (sx1 - 0.04, sy1 + 0.05, z + 0.78), 0.03)
+    shed_thatch(sy1 - sy0, sx1 - sx0, 0.28, ((sx0 + sx1) / 2, (sy0 + sy1) / 2, z + 0.78), r, rot_z=pi / 2,
+                over=0.1, th=0.08, layers=2)
+    cloth(0.62, 0.2, mat(player, rough=0.8), (sx1 + 0.04, (sy0 + sy1) / 2, z + 0.76), pi / 2, r, hang=True,
+          wave=0.01, nx=5)
+    early.bow_rack(r, ((sx0 + sx1) / 2, (sy0 + sy1) / 2 + 0.04, z), 0.0, 0.66, 4)
+    early.quiver(r, (0.72, -0.25, z), player, -0.12, pi / 2)
+    early.quiver(r, (0.84, -0.12, z), player, 0.15, pi / 2)
+    # spare straw for the targets, a jar of water
+    hay_bale((-0.55, -0.3, z), 0.3, r)
+    early.hay_heap(r, 0.3, -0.35, z, 0.6, 2)
+    pithos((0.72, -0.62, z), r, 0.36)
+    hide(r, (-0.86, -0.86, z), 0.28, 0.34, player, 0.0, seed=4)
+    return r
+
+
+# ----------------------------------------------------------------- stable
+
+
+def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A long thatched byre of daub on fieldstone at the back, horses
+    looking out over wattle half-doors; a loft of hay under the thatch at
+    its end, a paddock of rough rails with a horse in the owner's blanket,
+    a trough hollowed from a log, hay."""
+    r = empty("gr_early_stable", loc, rot_z, parent)
+    _yard(r, m="earth")
+    z = 0.03
+    x0, x1, y0, y1, h = -0.95, 0.55, 0.36, 0.95, 0.78
+    c = ((x0 + x1) / 2, (y0 + y1) / 2)
+    hut_walls(r, x0, x1, y0, y1, h, z, wall_m(), 0.2)
+    thatch_gable(x1 - x0, y1 - y0, 0.62, (c[0], c[1], z + h), r, over=0.18, th=0.1, gable=daub(WALL_DK), seed=71)
+    for i, x in enumerate((-0.72, -0.36, 0.0, 0.34)):
+        cm, mn, bl = early.HORSE_COATS[i]
+        early.horse_door(r, x, y0, z, cm, mn, bl, 0.26, 0.6)
+    # the hay loft in the gable end, hay spilling out
+    box((0.03, 0.24, 0.2), (x1 + 0.004, c[1], z + h + 0.12), mat((0.10, 0.07, 0.05)), parent=r)
+    blob(0.1, (x1 + 0.04, c[1], z + h + 0.06), "straw", (0.6, 1.4, 0.6), r, 3, 0.3, 1)
+    # a hay shed against the +X end
+    for y in (0.4, 0.92):
+        post(r, 0.92, y, 0.66, 0.03, z)
+    shed_thatch(0.62, 0.36, 0.16, (0.76, 0.66, z + 0.66), r, rot_z=pi / 2, over=0.06, th=0.06)
+    for (x, y, zz) in ((0.76, 0.5, z), (0.76, 0.8, z), (0.76, 0.65, z + 0.16)):
+        hay_bale((x, y, zz), pi / 2, r, (0.28, 0.2, 0.16))
+    # the paddock: rough rails on forked stakes
+    fm, pm = early.logwood(), early.logwood(LOG_DK)
+    greek.fence([(-0.93, 0.25), (-0.93, -0.93), (-0.1, -0.93)], r, 0.44, fm, pm)
+    greek.fence([(0.3, -0.93), (0.93, -0.93), (0.93, 0.25)], r, 0.44, fm, pm)
+    for sx in (-0.1, 0.3):
+        post(r, sx, -0.93, 0.62, 0.045, 0.0, fork=True)
+    for (x, y, rz) in ((-0.93, -0.45, pi / 2), (0.6, -0.93, 0.0)):
+        e = greek.face((x, y, 0.44), rz, r)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, e, hang=True, wave=0.01, nx=4)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, e, hang=True, wave=0.01, nx=4)
+    greek._horse((0.52, -0.58, z), -0.9, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    early.log_trough(r, (-0.45, -0.6, z), 0.0, 0.55)
+    early.hay_heap(r, -0.55, -0.18, z, 0.75, 4)
+    pithos((-0.78, 0.08, z), r, 0.34)
+    rag_x, rag_y = -0.93, 0.3
+    early.rag(r, (rag_x, rag_y, z), 1.25, player, seed=7)
+    return r
+
+
+# ----------------------------------------------------------------- market
+
+
+def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A trading ground: a thatched store hut at the back, stalls of
+    rough posts under cloths of the owner's colour and a hide, baskets of
+    fruit, pots and fleeces; goods on mats on the ground, pithoi and
+    amphorae, a goat tethered to a post, a rag on a pole for a sign."""
+    r = empty("gr_early_market", loc, rot_z, parent)
+    _yard(r)
+    z = 0.03
+    x0, x1, y0, y1, h = -0.95, 0.05, 0.42, 0.95, 0.64
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    hut_walls(r, x0, x1, y0, y1, h, z, wall_m(), 0.18)
+    thatch_gable(x1 - x0, y1 - y0, 0.52, (cx, cy, z + h), r, over=0.16, gable=daub(WALL_DK), seed=81)
+    door_hole(r, (-0.45, y0, z), 0, 0.3, 0.52, player)
+    for i in range(4):
+        amphora((-0.82 + i * 0.12, y0 - 0.1 - (i % 2) * 0.05, z), i * 0.5, parent=r, s=0.34,
+                colour=((0.80, 0.52, 0.30), (0.70, 0.42, 0.26))[i % 2], band=None)
+    sack_pile((-0.12, y0 - 0.12, z), r, seed=3, n=(2, 1), s=0.1, colours=("wool", "linen"))
+    # stalls
+    early.stall(r, (0.52, 0.55, z), 0.0, player, 0.66, 0.44, goods=1, seed=1)
+    early.stall(r, (-0.48, -0.12, z), 0.0, player, 0.7, 0.46, goods=0, seed=2)
+    early.stall(r, (0.58, -0.32, z), pi / 2, player, 0.62, 0.44, goods=2, seed=3, cover="hide")
+    early.goods_mat(r, (-0.45, -0.72, z), 0.1, 0.56, 0.36, seed=4)
+    early.goods_mat(r, (0.12, 0.05, z), -0.2, 0.42, 0.32, seed=5, c=(0.66, 0.54, 0.34))
+    pithos((0.08, -0.62, z), r, 0.42)
+    basket((0.22, -0.84, z), r, 0.1, 0, 3)
+    post(r, -0.88, 0.2, 0.42, 0.03, z)
+    goat(r, (-0.72, 0.18, z), 0.4)
+    early.rag(r, (0.92, 0.92, z), 1.3, player, seed=9)
+    chicken((0.3, -0.6, z), 1.0, r, (0.72, 0.42, 0.2))
+    return r
+
+
 greek.with_fires(globals(), {"house": 3, "town_center": 4, "barracks": 3, "watch_tower": 2, "storehouse": 3,
-                             "dock": 3})
+                             "dock": 3, "archery_range": 3, "stable": 3, "market": 3})
 
 SETS = {
     "house_early": dict(func="greek_early.house", cls="MediumBuilding", tiles=2, kwargs={}),
@@ -496,4 +628,7 @@ SETS = {
     "dock_early": dict(func="greek_early.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False},
                        stages="flat", fires=3),
     "farm_early": dict(func="greek_early.farm", cls="MediumBuilding", tiles=2, kwargs={}, stages="flat"),
+    "archery_range_early": dict(func="greek_early.archery_range", cls="MediumBuilding", tiles=2, kwargs={}),
+    "stable_early": dict(func="greek_early.stable", cls="MediumBuilding", tiles=2, kwargs={}),
+    "market_early": dict(func="greek_early.market", cls="MediumBuilding", tiles=2, kwargs={}),
 }

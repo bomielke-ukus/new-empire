@@ -158,21 +158,24 @@ standing over the world casts a soft drop shadow.
 - **Selection panel**: the name in the serif, the facts in the sans, the
   health as a bar in a trough (malachite, red ochre under half). One
   thing selected shows its own picture (its idle frame facing the camera,
-  whole, in its owner's colour, up to 60 x 50 HUD px: `skin::PANEL`) in a
+  whole, in its owner's colour, in the look the world draws it in; up to
+  60 x 50 HUD px: `skin::PANEL`; see "Pictures: which look") in a
   small framed inset, a trough, at the right of the panel's left part
   under the health bar, where the old panel had nothing; the lines beside
   it are cut to keep clear of it. A building going up has a gold bar
   beside its BUILDING n% (as the site's bar over the world). A group
   (which the old panel lists as counts: N SELECTED, the villagers, the
-  soldiers by kind) also has a chip per kind along the foot of that part,
-  a small stone button with the kind's picture (cropped as a command
-  button's) and its count on a key cap. The production queue's boxes are
+  soldiers by kind) also has a chip per kind (and per look of it: two
+  owners' Town Centers are two chips) along the foot of that part, a small
+  stone button with the kind's picture (cropped as a command button's) and
+  its count on a key cap set inside the chip's lower right corner. The production queue's boxes are
   stone buttons with each unit's own picture, gold rising behind the head
   as it trains; a technology keeps its letter. Nothing that is clicked
   moves, and nothing more of the world is covered.
 - **Command grid**: stone buttons. A build or train button at least 80
   HUD px wide shows the building's or unit's own idle frame, in the
-  player's colour, at the left at the button's full height (26 of 30 HUD
+  player's colour and the player's look of it (their architecture and age,
+  so the buttons change when they age up), at the left at the button's full height (26 of 30 HUD
   px, up to 36 wide), the label and cost beside it,
   which move over only as far as the picture is wide (if the words would
   not fit beside the large picture, a smaller one, 22 px tall and 26
@@ -197,11 +200,32 @@ standing over the world casts a soft drop shadow.
   rather than black, and the map's edge is a thin bronze line
   (`minimap::EDGE`, the edge tiles), so the diamond reads against the dark
   well and its top point against the haze over the world
-  (`Minimap::render_marked_in`). The minimap has no rectangle for the
-  camera's view, in either skin.
+  (`Minimap::render_marked_in`). The camera's
+  view is a box on it (below).
   (Measured: over the same frame, no pixel the old HUD left showing is
   covered by the skin's; only the soft shadows darken the world's edge by
   a few steps.)
+  **The view box**: the ground the window shows, a thin cream line with an
+  ink edge on each side (one device pixel of line, one or two of edge, on
+  the device's grid) over land, water and haze alike. The window's four
+  corners go through the world's ground plane to the map and from the map
+  onto the diamond (`minimap::view_box`); on a square map the iso projection
+  makes that an upright rectangle (the diamond is the map in the same 2:1
+  projection), on any other a staircase of pixels. Each side is cut to the
+  map (`minimap::view_box`'s clip, in map fractions), so a view that reaches
+  past the map's edge, as the camera at a corner or zoomed out does, stays
+  inside the diamond. It follows the camera every frame (the minimap's
+  picture is refreshed twice a second; the box is not part of it), is
+  smaller as the camera zooms in, and is in the new skin alone: the old
+  UI's goldens have none. The minimap is a texture the renderers draw after
+  every UI sprite, so the box is a second list of sprites drawn after it
+  (`Scene::over`, `Hud::over`: the rasteriser and the GPU draw them as they
+  draw the rest, flat fills only). Clicking or dragging on the minimap moves
+  the camera there, as before (`app::input::jump_to_minimap`, the scrub
+  while the button is down).
+  Tests: `the_view_box_corners_are_the_cameras_view_corners`,
+  `the_view_box_shrinks_as_the_camera_zooms_in`,
+  `the_view_box_stays_on_the_minimap`, `the_skins_minimap_wears_the_cameras_view_box`.
 - **Health bars over the world**: small troughs with the bar inside, set
   in a cream ring with a dark edge: a low health bar is red and so are
   the roofs it stands over, and a plain dark trough was lost on them.
@@ -260,6 +284,7 @@ one) so it is never resampled again on the way to the screen.
   owner's colour: on a build or train button at least 80 HUD px wide (a
   unit's head and shoulders), in a production queue's box, in the
   selection panel's inset and on a group's chips.
+  Which look of it: see below.
 - What has no picture keeps its word: stop, the stances and formations,
   technologies and ages (a queued technology keeps its letter), toggles
   such as reseeding and unloading. A picture is used only where the thing
@@ -267,6 +292,63 @@ one) so it is never resampled again on the way to the screen.
   "tool age" would be one more thing to learn.
 - The key a button answers to is always written, on a small dark key cap
   at the button's bottom right, so the grid can be learnt from the screen.
+
+## Pictures: which look
+
+A kind has one picture per look the world can draw it in, not one: a house
+is Egyptian mudbrick for an Egyptian in the Stone Age and the Egyptian
+late look in the Bronze, and the HUD shows what the world shows
+(`docs/look/buildings.md`, "Which look"). `Atlas::hud_look(kind, age, arch,
+state)` answers with the same `Atlas::variant` the scene asks, so the two
+cannot disagree, and returns a `skin::Look { slot, state }`:
+
+- **Who it is for.** The selection panel's portrait and a group's chips are
+  for the selected entity's *owner*: their architecture
+  (`scene::look_of`) and the age they are in now, so an enemy's building
+  selected shows the enemy's look. The build and train buttons and the
+  queue's boxes are the *local player's*: `Painter::owner_look`, set from
+  the player each frame, so the buttons change on the age-up. A button for
+  what cannot be built yet (greyed) shows `variant`'s answer for the age
+  now: the look it would have if built at once, else the first look the
+  kind has. Units have one look (`variant` returns the kind).
+- **A site** shows its construction stage's own frame (the same stage the
+  world draws: `scene::site_stage`) in the selection panel, not the
+  finished building. A look without stage frames shows the building. Rubble
+  has no picture: a falling building cannot be selected.
+- **How it is filed.** Under `PORTRAIT_ID + kind` as before, at a
+  facing of `bucket | state << 2` (state 0 standing, 1 to 3 a site's
+  stages) and an index of `picture | slot << 2` (picture 0 the queue's, `BIG`,
+  `PANEL`, `SMALL_CROP`; slot `architecture * 5 + age code`, the age code
+  0 to 3 for an age's set and 4 for `sprites::EARLY`; `sprites::hud_slot`
+  reads it off a set's id). Slot 0, state 0 is what it always was: the first
+  architecture's kind itself.
+- **How it is baked.** `push_skin` makes one `skin::Source` for every
+  (kind, look, state) among the colour frames it is given: each kind's
+  loaded sets of each architecture and age, and each building's stage
+  frames. With per-match loading the colour frames are the match's
+  architectures' (`Loadout`), so those are the looks baked; a set loaded
+  later (`App::ensure_world_art`, the editor's everything) is in the atlas
+  after the rebuild that loads it, and its pictures with it. A source makes
+  four pictures at each of the four icon scales (a stage only the panel's),
+  area-filtered as before; `skin::frames` does it a source at a time on
+  every core (`sheets::par_map`).
+- **Why baked, not drawn scaled.** The sprite path would scale a frame at
+  draw time, but a 250 px building down to 30 px by a nearest or bilinear
+  sample, the two renderers' picking different texels, shimmers and differs
+  between them (see "How it reaches the screen"); the area filter at bake
+  time is what keeps the pictures crisp and identical.
+- **Memory.** The skin's pictures were about 4 to 7 MB of colour page (one
+  look a kind). With the looks, about 31 MB for a match of two
+  architectures (Egyptians against the first), about 58 MB with all four
+  (the editor and the title); three fifths of it the sites' stages' panel
+  pictures. The colour page for `mapview --seed 3 --look 1 --civ Egyptians`
+  went from 215 to 238 MB (the page is sized in whole steps), and loading
+  takes about half a second more on four cores.
+- Tests: `the_huds_pictures_wear_the_look_the_world_draws` (an Egyptian in
+  the Stone Age: the House button and the Town Center's portrait are the
+  Egyptian early sets, the Greek enemy's Town Center the Greek early one;
+  after the Bronze Age the late ones), `a_sites_portrait_is_its_stage`,
+  `a_looks_hud_slot_is_its_architecture_and_age`.
 
 ## Left in the old skin
 
@@ -290,7 +372,8 @@ Everything the skin draws is a frame on the atlas's colour pages, added
 when the atlas is built with the skin (`Atlas::with_sheets_skinned`; the
 game passes `Settings::new_art`): the glyphs in each ink, the boxes'
 pieces and shadows at each scale, its flat colours, the sheen and grain,
-and the icons and portraits made from the colour sets already loaded. The
+and the icons and portraits made from the colour sets already loaded
+(each look of each kind: "Pictures: which look"). The
 GPU renderer and the software rasteriser draw them as they draw any colour
 frame (straight alpha, sampled texel for texel), so neither needed a
 change. The painter places every one of the skin's sprites, flat fills and

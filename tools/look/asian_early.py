@@ -8,7 +8,8 @@ beams. Same kinds, footprints, props and attachment points as asian.py.
     town_center()  3 x 3    house()       2 x 2
     barracks()     2 x 2    storehouse()  2 x 2
     watch_tower()  1 x 1    dock()        3 x 3 (over water)
-    farm()         2 x 2 (flat)
+    farm()         2 x 2 (flat)  archery_range() 2 x 2
+    stable()       2 x 2         market()        2 x 2
 """
 import random
 from math import cos, pi, sin
@@ -427,8 +428,113 @@ def farm(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, ripe=True):
     return r
 
 
+# ------------------------------------------------------------ archery range
+
+
+def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A shooting ground: straw targets before a bank of rammed
+    earth capped with thatch, lanes marked with rags on sticks, a thatched
+    shed on posts over a rack of bows, a bamboo fence down the side,
+    quivers and bows on the shooting line."""
+    r = empty("as_early_range", loc, rot_z, parent)
+    pad(r, 2)
+    z = 0.03
+    ram_wall(r, (-0.9, 0.86), (0.36, 0.86), 0.6, 0.16)
+    for i in range(5):
+        blob(0.15, (-0.8 + i * 0.27, 0.66, z + 0.05), ("grass", "earth", "grass_dry")[i % 3], (1.2, 0.9, 0.7), r, i,
+             0.25, 1)
+    for i, x in enumerate((-0.72, -0.3, 0.12)):
+        early.target(r, (x, 0.46, z), 0.0, player, 0.21, 3, seed=i)
+    for i, x in enumerate((-0.92, -0.51, -0.09, 0.32)):
+        early.rag(r, (x, 0.32, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i)
+    log_beam(r, (-0.9, -0.62, z + 0.05), (0.35, -0.62, z + 0.05), 0.05)
+    early.quiver(r, (-0.62, -0.72, z), player, 0.22)
+    early.quiver(r, (-0.05, -0.72, z), player, -0.18)
+    g.bow((-0.38, -0.69, z + 0.28), 0.1, r, 0.42, LOG_DK)
+    # the shed in the +X back corner
+    sx0, sx1, sy0, sy1 = 0.56, 0.94, 0.0, 0.94
+    for y in (sy0 + 0.05, (sy0 + sy1) / 2, sy1 - 0.05):
+        for x in (sx0 + 0.04, sx1 - 0.04):
+            post(r, x, y, 0.82, 0.035, z)
+    thatch_hip(sx1 - sx0, sy1 - sy0, 0.36, ((sx0 + sx1) / 2, (sy0 + sy1) / 2, z + 0.82), r, over=0.12,
+               ridge_frac=0.5, th=0.07, c=THATCH_A, layers=2, rot_z=pi / 2, seed=21)
+    cloth(0.7, 0.16, mat(player, rough=0.8), (sx1 + 0.1, (sy0 + sy1) / 2, z + 0.8), pi / 2, r, hang=True,
+          wave=0.01, nx=6)
+    early.bow_rack(r, ((sx0 + sx1) / 2, (sy0 + sy1) / 2, z), 0.0, 0.7, 4)
+    a.fence([(-0.95, 0.62), (-0.95, -0.95)], r, 0.36)
+    jar((0.72, -0.55, z), r, 0.7)
+    early.hay_heap(r, -0.5, -0.3, z, 0.6, 3)
+    return r
+
+
+# ----------------------------------------------------------------- stable
+
+
+def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A long hall of timber posts and daub under a steep thatched
+    hip at the back, horses looking out over wattle half-doors between the
+    posts; a hay shed, a bamboo-fenced paddock with a horse in the owner's
+    blanket, a log trough, millet straw."""
+    r = empty("as_early_stable", loc, rot_z, parent)
+    pad(r, 2, (0.6, 0.47, 0.32))
+    z = 0.03
+    x0, x1, y0, y1 = -0.95, 0.45, 0.42, 0.92
+    hall(r, x0, x1, y0, y1, z, 0.8, 0.62, None, 0.6, seed=31, posts_n=4)
+    for i, x in enumerate((-0.775, -0.425, -0.075, 0.275)):
+        cm, mn, bl = early.HORSE_COATS[i]
+        early.horse_door(r, x, y0, z, cm, mn, bl, 0.24, 0.6)
+    # the hay shed on the +X end
+    for (x, y) in ((0.62, 0.45), (0.62, 0.9), (0.92, 0.45), (0.92, 0.9)):
+        post(r, x, y, 0.62, 0.03, z)
+    thatch_hip(0.3, 0.45, 0.24, (0.77, 0.67, z + 0.62), r, over=0.08, ridge_frac=0.4, th=0.06, c=THATCH_A,
+               layers=2, rot_z=pi / 2, seed=32)
+    for (x, y, zz) in ((0.77, 0.55, z), (0.77, 0.8, z), (0.77, 0.67, z + 0.16)):
+        g.hay_bale((x, y, zz), pi / 2, r, (0.24, 0.2, 0.16))
+    # paddock
+    a.fence([(-0.93, 0.25), (-0.93, -0.93), (-0.1, -0.93)], r, 0.42)
+    a.fence([(0.3, -0.93), (0.93, -0.93), (0.93, 0.2)], r, 0.42)
+    for sx in (-0.1, 0.3):
+        post(r, sx, -0.93, 0.6, 0.04, 0.0)
+    for (x, y, rz) in ((-0.93, -0.45, pi / 2), (0.6, -0.93, 0.0)):
+        f = g.face((x, y, 0.42), rz, r)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, f, hang=True, wave=0.01, nx=4)
+        cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, f, hang=True, wave=0.01, nx=4)
+    g._horse((0.58, -0.6, z), -0.6, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    early.log_trough(r, (-0.45, -0.6, z), 0.0, 0.55)
+    early.hay_heap(r, -0.55, -0.15, z, 0.7, 4)
+    millet_rack(r, -0.1, 0.05, z, 0.45, 0.0)
+    early.rag(r, (-0.93, 0.3, z), 1.25, player, seed=7)
+    return r
+
+
+# ----------------------------------------------------------------- market
+
+
+def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
+    """2 x 2. A village market: a round store house at the back, stalls of
+    rough posts under thatch and cloths of the owner's colour, painted
+    pots, baskets of millet and fruit, fleeces, goods on mats, a pig, a
+    clump of bamboo."""
+    r = empty("as_early_market", loc, rot_z, parent)
+    pad(r, 2)
+    z = 0.03
+    round_house(r, -0.5, 0.48, 0.42, 0.38, 0.82, player, 0.0, seed=41, z=z)
+    for i, (x, y) in enumerate(((0.12, 0.8), (0.28, 0.86), (0.2, 0.68))):
+        jar((x, y, z), r, 0.85 - 0.08 * i)
+    early.stall(r, (0.58, 0.45, z), 0.0, player, 0.62, 0.42, goods=0, seed=1, cover="thatch", thatch_c=THATCH_A)
+    early.stall(r, (-0.42, -0.3, z), 0.0, player, 0.7, 0.46, goods=1, seed=2)
+    early.stall(r, (0.6, -0.32, z), pi / 2, player, 0.6, 0.42, goods=2, seed=3)
+    early.goods_mat(r, (-0.4, -0.82, z), 0.05, 0.56, 0.28, seed=4)
+    sack_pile((0.1, -0.7, z), r, seed=5, n=(2, 1), s=0.1, colours=("linen", "wool"))
+    millet_rack(r, 0.05, 0.1, z, 0.45, 0.0)
+    pig(r, (0.15, -0.35, z), 2.4)
+    bamboo((-0.88, -0.05, z), r, n=5, h=1.3, seed=8)
+    early.rag(r, (0.92, -0.92, z), 1.2, player, seed=5)
+    return r
+
+
 g.with_fires(globals(), {"house": 3, "town_center": 4, "barracks": 3, "watch_tower": 2, "storehouse": 3,
-                         "dock": 3})
+                         "dock": 3, "archery_range": 3, "stable": 3, "market": 3})
 
 SETS = {
     "house_asian_early": dict(func="asian_early.house", cls="MediumBuilding", tiles=2, kwargs={}),
@@ -442,4 +548,7 @@ SETS = {
     "dock_asian_early": dict(func="asian_early.dock", cls="LargeBuilding", tiles=3, kwargs={"flags": False},
                              stages="flat", fires=3),
     "farm_asian_early": dict(func="asian_early.farm", cls="MediumBuilding", tiles=2, kwargs={}, stages="flat"),
+    "archery_range_asian_early": dict(func="asian_early.archery_range", cls="MediumBuilding", tiles=2, kwargs={}),
+    "stable_asian_early": dict(func="asian_early.stable", cls="MediumBuilding", tiles=2, kwargs={}),
+    "market_asian_early": dict(func="asian_early.market", cls="MediumBuilding", tiles=2, kwargs={}),
 }

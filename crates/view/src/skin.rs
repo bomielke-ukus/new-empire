@@ -1031,10 +1031,45 @@ fn drawn_icon(resource: usize, key: (KindId, u8), w: u32, h: u32) -> SkinFrame {
     out
 }
 
+/// Which look of a kind a picture shows (`docs/look/ui.md`, "Pictures"):
+/// the building's architecture and age ([`Look::slot`]) and, for a
+/// building going up, which stage of it ([`Look::state`]). The
+/// default is the kind itself, standing (what units and the first look
+/// are filed under).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Look {
+    /// `architecture * 5 + age code` (0 to 3 the age sets', 4
+    /// [`crate::sprites::EARLY`]): 0 is the kind's own, first set.
+    pub slot: u8,
+    /// [`STATE_STANDING`] or a site's stage ([`STATE_STAGE`] plus 0 to 2).
+    pub state: u8,
+}
+
+/// A building standing.
+pub const STATE_STANDING: u8 = 0;
+/// A construction site's first stage; the next two follow it.
+pub const STATE_STAGE: u8 = 1;
+
+impl Look {
+    /// The index a picture of this look is filed under: `pic` ([`BIG`],
+    /// [`PANEL`], [`SMALL_CROP`], or 0) with the slot above it.
+    pub const fn index(self, pic: u8) -> u8 {
+        pic | self.slot << 2
+    }
+
+    /// The facing it is filed under at icon bucket `bucket`.
+    pub const fn facing(self, bucket: u8) -> u8 {
+        bucket | self.state << 2
+    }
+}
+
 /// A colour frame the icons are made from: a kind's own new art.
 pub struct Source {
     /// Whose.
     pub kind: KindId,
+    /// Which of its looks, and in which state: a state other than standing
+    /// makes only the selection panel's picture.
+    pub look: Look,
     /// Size.
     pub w: u32,
     /// Size.
@@ -1178,6 +1213,40 @@ fn shrink_box(
     out
 }
 
+/// The pictures of one source at every icon scale: the portrait, the
+/// command button's, the selection panel's and the small cropped one
+/// (`Look::index`) for a look that stands; the selection panel's alone for
+/// a site's stage . Filed under `PORTRAIT_ID + kind` at the
+/// source's [`Look`].
+fn portraits(src: &Source) -> Vec<SkinFrame> {
+    let solid = solid_mask(src);
+    let whole = trim(src, &solid, None);
+    let standing = src.look.state == STATE_STANDING;
+    let cropped = standing.then(|| trim(src, &solid, crop_box(src))).flatten();
+    let mut out = Vec::new();
+    for (bi, &s) in BUCKETS.iter().take(ICON_BUCKETS).enumerate() {
+        let key = (PORTRAIT_ID + src.kind, src.look.facing(bi as u8));
+        let mut push = |mut f: SkinFrame, pic: u8| {
+            f.index = src.look.index(pic);
+            out.push(f);
+        };
+        let h = (PORTRAIT_H * s).round() as u32;
+        let (pw, ph) = ((PANEL_W * s).round() as u32, (PANEL_H * s).round() as u32);
+        if standing {
+            push(shrink_box(src, &solid, whole, key, h * 2, h), 0);
+            let hb = (BIG_H * s).round() as u32;
+            let big = shrink_box(src, &solid, cropped, key, (36.0 * s).round() as u32, hb);
+            push(big, BIG);
+        }
+        push(shrink_box(src, &solid, whole, key, pw, ph), PANEL);
+        if standing {
+            let small = shrink_box(src, &solid, cropped, key, (26.0 * s).round() as u32, h);
+            push(small, SMALL_CROP);
+        }
+    }
+    out
+}
+
 /// Every frame the skin adds to the atlas: the glyphs in every ink, the
 /// boxes' pieces and shadows at every bucket, the flat colours, the sheen
 /// and the grain, and the icons and portraits made from `sources`.
@@ -1216,17 +1285,6 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
             }
         }
     }
-    // Each source's drawn px, and the boxes its portraits are trimmed to,
-    // whole and cropped (`crop_box`), worked out once for every size.
-    let trimmed: Vec<_> = sources
-        .iter()
-        .map(|src| {
-            let solid = solid_mask(src);
-            let whole = trim(src, &solid, None);
-            let cropped = trim(src, &solid, crop_box(src));
-            (solid, whole, cropped)
-        })
-        .collect();
     // Boxes and shadows.
     for (bi, &s) in BUCKETS.iter().enumerate() {
         for style in Style::ALL {
@@ -1240,7 +1298,10 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
             continue;
         }
         for (ri, &k) in RESOURCE_ART.iter().enumerate() {
-            if let Some(src) = sources.iter().find(|x| x.kind == k) {
+            if let Some(src) = sources
+                .iter()
+                .find(|x| x.kind == k && x.look == Look::default())
+            {
                 let h = (ICON_H * s).round() as u32;
                 // Stone and gold are drawn: the mines' own art is a pale
                 // cloud and a dark rock at icon size.
@@ -1261,23 +1322,12 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
                 ));
             }
         }
-        for (src, (solid, whole, cropped)) in sources.iter().zip(&trimmed) {
-            let key = (PORTRAIT_ID + src.kind, bi as u8);
-            let h = (PORTRAIT_H * s).round() as u32;
-            out.push(shrink_box(src, solid, *whole, key, h * 2, h));
-            let hb = (BIG_H * s).round() as u32;
-            let mut big = shrink_box(src, solid, *cropped, key, (36.0 * s).round() as u32, hb);
-            big.index = BIG;
-            out.push(big);
-            let (pw, ph) = ((PANEL_W * s).round() as u32, (PANEL_H * s).round() as u32);
-            let mut panel = shrink_box(src, solid, *whole, key, pw, ph);
-            panel.index = PANEL;
-            out.push(panel);
-            let mut small = shrink_box(src, solid, *cropped, key, (26.0 * s).round() as u32, h);
-            small.index = SMALL_CROP;
-            out.push(small);
-        }
     }
+    // Portraits, a source at a time on every core: four pictures at each
+    // icon scale for a look that stands, the selection panel's alone for a
+    // site's stage.
+    let pictures = crate::sheets::par_map(sources, portraits);
+    out.extend(pictures.into_iter().flatten());
     // Flat colours.
     for (i, &c) in SOLIDS.iter().enumerate() {
         let mut fr = SkinFrame::new(SOLID_ID, i as u8, 0, 2, 2);
@@ -1620,6 +1670,7 @@ mod tests {
         }
         let src = Source {
             kind: sim::kinds::SPEARMAN,
+            look: Look::default(),
             w,
             h,
             anchor: (20, 50),
@@ -1647,6 +1698,7 @@ mod tests {
     fn stone_and_gold_are_drawn_icons() {
         let src = |kind: KindId| Source {
             kind,
+            look: Look::default(),
             w: 8,
             h: 8,
             anchor: (4, 8),
