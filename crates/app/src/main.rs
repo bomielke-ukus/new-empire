@@ -16,6 +16,7 @@ mod input;
 mod keys;
 mod selection;
 mod sound;
+mod tiers;
 
 #[cfg(test)]
 mod tests;
@@ -198,6 +199,22 @@ struct App {
     /// ([`App::ensure_art`]). `None` with it off: then the atlas never
     /// changes.
     art: Option<Loadout>,
+    /// An atlas being built in the background for another tier of the
+    /// match's buildings (`docs/look/buildings.md`, "Only the tiers in
+    /// use"; [`App::ensure_tiers`]).
+    art_job: Option<tiers::ArtJob>,
+    /// A built atlas going up to the GPU a slice a frame, swapped in when
+    /// all of it is there ([`App::continue_swap`]).
+    art_upload: Option<(tiers::Built, render::AtlasUpload)>,
+    /// The early tiers the viewers' fog remembers buildings in, and the
+    /// tick they were read at ([`App::tiers_needed`]).
+    art_remembered: Option<(u64, view::sprites::Tiers)>,
+    /// How many atlases built in the background were swapped in, for the
+    /// tests.
+    art_swaps: u32,
+    /// The longest a frame spent putting a slice of it on the GPU, ms,
+    /// for the log.
+    art_upload_ms: f32,
     /// The most a texture may measure a side on this GPU
     /// (`max_texture_dimension_2d`, up to the atlas's 8192): the atlas is
     /// built to fit it ([`view::sprites::Atlas::with_sheets_max`]). 8192
@@ -504,6 +521,16 @@ fn random_seed() -> u64 {
 /// pictures are baked as `skin` says, for the scale the window draws at
 /// (`docs/look/ui.md`, "Pictures: size"); nothing with the new art off.
 fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32, skin: SkinSpec) -> Atlas {
+    build_atlas(new_art, loadout, max_side, skin).0
+}
+
+/// [`load_atlas`], with how long the decode and the packing took.
+fn build_atlas(
+    new_art: bool,
+    loadout: Loadout,
+    max_side: u32,
+    skin: SkinSpec,
+) -> (Atlas, Duration, Duration) {
     let started = Instant::now();
     let sprites = view::sheets::default_dir();
     let look = if new_art {
@@ -519,6 +546,7 @@ fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32, skin: SkinSpec) ->
     let decoded = started.elapsed();
     // With the new art, the UI wears its skin too (`docs/look/ui.md`).
     let atlas = Atlas::with_sheets_spec(&sheets, max_side, new_art.then_some(skin));
+    let packed = started.elapsed() - decoded;
     drop(sheets);
     if !atlas.loaded_sets.is_empty() {
         eprintln!("rendered sprite sets: {}", atlas.loaded_sets.join(", "));
@@ -536,10 +564,10 @@ fn load_atlas(new_art: bool, loadout: Loadout, max_side: u32, skin: SkinSpec) ->
             atlas.height,
             atlas.indices.len() >> 20,
             decoded.as_millis(),
-            (started.elapsed() - decoded).as_millis()
+            packed.as_millis()
         );
     }
-    atlas
+    (atlas, decoded, packed)
 }
 
 impl App {
@@ -596,6 +624,11 @@ impl App {
             gpu: None,
             atlas,
             art: None,
+            art_job: None,
+            art_upload: None,
+            art_remembered: None,
+            art_swaps: 0,
+            art_upload_ms: 0.0,
             max_texture: MAX_SIDE,
             ground_art: None,
             // No scenery sets in the atlas yet: none, until the new art
@@ -813,6 +846,11 @@ impl App {
         if self.art.is_none_or(|have| have == want) {
             return;
         }
+        // An atlas building in the background is for what was on screen
+        // before: let it go (its thread finishes and its atlas is dropped).
+        self.art_job = None;
+        self.art_upload = None;
+        self.art_remembered = None;
         self.atlas = load_atlas(true, want, self.max_texture, self.skin_spec());
         self.art = Some(want);
         if let Some(gpu) = &mut self.gpu {
@@ -823,6 +861,197 @@ impl App {
             self.diorama_scenery =
                 view::scenery::Scenery::new(d.sim().map(), d.sim().seed(), &self.atlas);
         }
+    }
+
+    /// The sides whose fog the world can be drawn through: the viewer's in
+    /// a match, every side's in a replay (whose viewer can be switched).
+    fn tier_viewers(&self) -> Vec<sim::PlayerId> {
+        if self.playback.is_some() {
+            (0..self.sim.players().len() as sim::PlayerId).collect()
+        } else {
+            self.viewer.into_iter().collect()
+        }
+    }
+
+    /// The tiers drawing the match as it stands needs (`docs/look/buildings.md`,
+    /// "Only the tiers in use"): each side's age's, and, while an atlas
+    /// holding `have` has an early tier no side is in any more, the early
+    /// tiers of the buildings the viewers remember in the fog, which are
+    /// drawn in the age they were seen in (read every
+    /// [`tiers::REMEMBERED_EVERY`] ticks: they only ever go).
+    fn tiers_needed(&mut self, have: view::sprites::Tiers) -> view::sprites::Tiers {
+        use view::sprites::Tiers;
+        let ages = Tiers::of_ages(&self.sim);
+        if ages.covers(have.intersect(Tiers::EARLY)) {
+            return ages;
+        }
+        let tick = self.sim.tick();
+        let remembered = match self.art_remembered {
+            Some((at, t)) if tick >= at && tick - at < tiers::REMEMBERED_EVERY => t,
+            _ => {
+                let t = Tiers::remembered(&self.sim, &self.tier_viewers());
+                self.art_remembered = Some((tick, t));
+                t
+            }
+        };
+        ages.union(remembered)
+    }
+
+    /// What a match entered now (new, saved or a replay) is to be loaded
+    /// with: its sides' architectures and units, and the tiers it is drawn
+    /// in now or is about to be ([`tiers::wanted`]).
+    fn match_loadout(&mut self) -> Loadout {
+        use view::sprites::Tiers;
+        let base = Loadout::of_match(&self.sim);
+        self.art_remembered = None;
+        let need = self.tiers_needed(Tiers::BOTH);
+        base.with_tiers(tiers::wanted(
+            Tiers::NONE,
+            need,
+            Tiers::coming(&self.sim, tiers::COMING_LEAD),
+        ))
+    }
+
+    /// With the new art on and a match on screen, keeps the atlas holding
+    /// the tiers of the buildings' looks in use (`docs/look/buildings.md`,
+    /// "Only the tiers in use"): when a side's research of the Bronze Age
+    /// is [`tiers::COMING_LEAD`] from its end (or it reaches the age some
+    /// other way) its architecture's late tier is loaded, and once no side of an architecture nor a building the
+    /// viewer remembers is drawn in its early tier, that is let go. Each
+    /// change builds the atlas on a thread of its own ([`tiers::ArtJob`]),
+    /// one at a time, changes meanwhile waiting for it and going into the
+    /// next together; a built atlas goes up to the GPU a slice a frame
+    /// and is swapped in when all of it is there ([`App::continue_swap`]),
+    /// no frame paying for more. Until then the atlas the game has draws
+    /// every building in a tier it holds. Called after every tick.
+    fn ensure_tiers(&mut self) {
+        if self.art.is_none() {
+            return;
+        }
+        if self.shell == Shell::Editor {
+            return;
+        }
+        if self
+            .art_job
+            .as_ref()
+            .is_some_and(tiers::ArtJob::is_finished)
+        {
+            let built = self.art_job.take().expect("a job").wait();
+            if self.still_fits(&built) {
+                match &self.gpu {
+                    // Up to the GPU a slice a frame first.
+                    Some(gpu) => {
+                        let up =
+                            gpu.renderer
+                                .begin_atlas_upload(&gpu.device, &gpu.queue, &built.atlas);
+                        self.art_upload = Some((built, up));
+                    }
+                    None => self.swap_atlas(built),
+                }
+            }
+        }
+        if self.art_upload.is_some() {
+            return;
+        }
+        let have = self.art.expect("the new art");
+        let need = self.tiers_needed(have.tiers);
+        let want = have.with_tiers(tiers::wanted(
+            have.tiers,
+            need,
+            view::sprites::Tiers::coming(&self.sim, tiers::COMING_LEAD),
+        ));
+        if want != have && self.art_job.is_none() {
+            eprintln!("new art: building the atlas for {want} in the background");
+            self.art_job = Some(tiers::ArtJob::start(
+                want,
+                self.max_texture,
+                self.skin_spec(),
+            ));
+        }
+    }
+
+    /// Whether an atlas built in the background may still replace the one
+    /// drawn from ([`tiers::may_replace`]); one that may not is let go,
+    /// and the next tick starts another.
+    fn still_fits(&mut self, built: &tiers::Built) -> bool {
+        let Some(have) = self.art else {
+            return false;
+        };
+        let need = self.tiers_needed(have.tiers);
+        let fits = tiers::may_replace(built.loadout, have, need);
+        if !fits {
+            eprintln!(
+                "new art: an atlas built for {} is out of date; building another",
+                built.loadout
+            );
+        }
+        fits
+    }
+
+    /// Puts the next slice of an atlas built in the background on the GPU
+    /// ([`App::ART_UPLOAD_SLICE`] a frame), and once all of it is there
+    /// swaps it in ([`App::swap_atlas`]). Called before every frame.
+    fn continue_swap(&mut self) {
+        let (Some((built, up)), Some(gpu)) = (&mut self.art_upload, &self.gpu) else {
+            return;
+        };
+        let started = Instant::now();
+        let done = gpu.renderer.continue_atlas_upload(
+            &gpu.queue,
+            up,
+            &built.atlas,
+            Self::ART_UPLOAD_SLICE,
+        );
+        self.art_upload_ms = self
+            .art_upload_ms
+            .max(started.elapsed().as_secs_f32() * 1000.0);
+        if !done {
+            return;
+        }
+        let (built, up) = self.art_upload.take().expect("an upload");
+        if self.still_fits(&built) {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.renderer.finish_atlas_upload(&gpu.device, up);
+            }
+            self.swap_atlas(built);
+        }
+    }
+
+    /// How much of an atlas built in the background goes up to the GPU a
+    /// frame: about 2 ms of copying.
+    const ART_UPLOAD_SLICE: usize = 16 << 20;
+
+    /// Puts an atlas built in the background in place of the one drawn
+    /// from (on the GPU already, if there is one: [`App::continue_swap`]),
+    /// and makes the scenery again (its sprites point into the pages); the
+    /// old atlas is freed on another thread. Its pictures were baked for
+    /// the skin as it was when it was started: [`App::ensure_pictures`]
+    /// bakes them again before the next frame if that has changed since.
+    fn swap_atlas(&mut self, built: tiers::Built) {
+        let started = Instant::now();
+        let old = std::mem::replace(&mut self.atlas, built.atlas);
+        self.art = Some(built.loadout);
+        self.art_swaps += 1;
+        self.scenery = view::scenery::Scenery::new(self.sim.map(), self.sim.seed(), &self.atlas);
+        if let Some(d) = &self.diorama {
+            self.diorama_scenery =
+                view::scenery::Scenery::new(d.sim().map(), d.sim().seed(), &self.atlas);
+        }
+        // Freeing a few hundred MiB is not the frame's business.
+        let _ = std::thread::Builder::new()
+            .name("art-free".into())
+            .spawn(move || drop(old));
+        eprintln!(
+            "new art: swapped in {} (built in {} ms: read {} ms, packed {} ms); \
+             the longest upload slice {:.1} ms, the swap {} ms",
+            built.loadout,
+            built.took.as_millis(),
+            built.decode.as_millis(),
+            built.pack.as_millis(),
+            self.art_upload_ms,
+            started.elapsed().as_millis()
+        );
+        self.art_upload_ms = 0.0;
     }
 
     /// What the HUD's pictures are to be baked for now: the device scale
@@ -1349,6 +1578,7 @@ impl App {
         self.meter
             .frame(now.duration_since(self.last_frame).as_nanos() as u64);
         self.last_frame = now;
+        self.continue_swap();
         self.ensure_pictures();
         match self.shell {
             Shell::Match => self.frame_match(now, dt),
@@ -1392,6 +1622,7 @@ impl App {
             .step_timed(&mut || epoch.elapsed().as_nanos() as u64);
         self.meter.tick(&timings, thinking);
         self.ensure_world_art();
+        self.ensure_tiers();
         self.feedback.observe(&self.sim);
         // What the tick sounded like, through the viewer's fog
         // (`TA-AUDIO-02`).
@@ -2447,7 +2678,8 @@ impl App {
         self.diorama_shown = false;
         // The buildings of the match's civilisations and the units they
         // can have (and any standing in its world), and no others.
-        self.ensure_art(Loadout::of_match(&self.sim));
+        let want = self.match_loadout();
+        self.ensure_art(want);
         self.scenery = view::scenery::Scenery::new(self.sim.map(), self.sim.seed(), &self.atlas);
         if let Some(gpu) = &mut self.gpu {
             gpu.upload_map(self.sim.map());

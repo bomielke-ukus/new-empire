@@ -813,13 +813,32 @@ fn load_paths(paths: &[PathBuf], decode: Pick) -> (Vec<Sheet>, Vec<String>) {
     (sheets, errors)
 }
 
+thread_local! {
+    /// The most threads [`par_map`] uses when called on this thread; 0, as
+    /// many as the machine has.
+    static THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f` with the loading on this thread ([`load_art_for`],
+/// [`crate::Atlas::with_sheets_spec`]) using at most `threads` threads: a
+/// load in the background while the game plays leaves a core to the
+/// game's own thread (`docs/look/buildings.md`, "Only the tiers in use").
+pub fn with_threads<R>(threads: usize, f: impl FnOnce() -> R) -> R {
+    let before = THREADS.with(|t| t.replace(threads.max(1)));
+    let out = f();
+    THREADS.with(|t| t.set(before));
+    out
+}
+
 /// `f` of every item, in order, on up to as many threads as the machine
 /// has, each taking the next item as it finishes the last (a Wonder's
 /// sheet takes many times a house's).
 pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    let cap = THREADS.with(std::cell::Cell::get);
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
+        .min(if cap == 0 { usize::MAX } else { cap })
         .min(items.len());
     if threads <= 1 {
         return items.iter().map(f).collect();

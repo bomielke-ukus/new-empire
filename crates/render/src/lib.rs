@@ -607,6 +607,40 @@ impl Renderer {
             sprite_bind_group(device, queue, &self.sprite_bgl, &self.palette_view, atlas);
     }
 
+    /// Begins putting `atlas` on the GPU a slice at a time, while the
+    /// sprites are still drawn from the atlas they are bound to: its
+    /// textures are made and its indexed pages written now, its colour
+    /// pages by [`Renderer::continue_atlas_upload`], frame by frame, and
+    /// [`Renderer::finish_atlas_upload`] binds the sprites to it. An atlas
+    /// built in the background is swapped in so (`docs/look/buildings.md`,
+    /// "Only the tiers in use"), no frame paying for all of its pages.
+    pub fn begin_atlas_upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        atlas: &Atlas,
+    ) -> AtlasUpload {
+        AtlasUpload::new(device, queue, atlas)
+    }
+
+    /// Writes about `budget` bytes more of `up`'s colour pages from
+    /// `atlas`, the atlas it was begun with; whether all are written.
+    pub fn continue_atlas_upload(
+        &self,
+        queue: &wgpu::Queue,
+        up: &mut AtlasUpload,
+        atlas: &Atlas,
+        budget: usize,
+    ) -> bool {
+        up.write(queue, atlas, budget)
+    }
+
+    /// Draws the sprites from the atlas `up` has put on the GPU, all of
+    /// it written, from the next frame on.
+    pub fn finish_atlas_upload(&mut self, device: &wgpu::Device, up: AtlasUpload) {
+        self.sprite_bg = up.bind(device, &self.sprite_bgl, &self.palette_view);
+    }
+
     /// Uploads terrain chunk geometry, replacing whatever map was there:
     /// a smaller map must not leave the old one's edges standing.
     pub fn upload_terrain(&mut self, device: &wgpu::Device, chunks: &[ChunkMesh]) {
@@ -1234,87 +1268,158 @@ fn sprite_bind_group(
     palette: &wgpu::TextureView,
     atlas: &Atlas,
 ) -> wgpu::BindGroup {
-    let atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("atlas"),
-        size: wgpu::Extent3d {
-            width: atlas.width,
-            height: atlas.height,
-            depth_or_array_layers: atlas.pages,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Uint,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    write_layers(
-        queue,
-        &atlas_tex,
-        &atlas.indices,
-        (atlas.width, atlas.height, atlas.pages),
-        1,
-    );
-    // The colour pages (`docs/look/colour-sets.md`): RGBA8 and an R8
-    // mask, a layer a page, of their own size. Without colour sets, a
-    // single clear texel each, so the bind group is the same.
-    let (colour_tex, mask_tex) = if atlas.colour_pages > 0 {
-        let size = (atlas.colour_width, atlas.colour_height, atlas.colour_pages);
-        let colour = layers_texture(
+    let mut up = AtlasUpload::new(device, queue, atlas);
+    up.write(queue, atlas, usize::MAX);
+    up.bind(device, layout, palette)
+}
+
+/// An atlas going up to the GPU: its textures, made at once, and the
+/// colour pages' rows written so far ([`Renderer::begin_atlas_upload`]).
+pub struct AtlasUpload {
+    atlas_tex: wgpu::Texture,
+    colour_tex: wgpu::Texture,
+    mask_tex: wgpu::Texture,
+    /// The colour pages' size, and the next of their rows to write,
+    /// counted page after page; `rows` when all are written.
+    size: (u32, u32, u32),
+    next: u32,
+}
+
+impl AtlasUpload {
+    /// The atlas's textures, its indexed pages written (the UI's, about a
+    /// MiB with the new art on), its colour pages not yet.
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, atlas: &Atlas) -> AtlasUpload {
+        let atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas"),
+            size: wgpu::Extent3d {
+                width: atlas.width,
+                height: atlas.height,
+                depth_or_array_layers: atlas.pages,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        write_layers(
+            queue,
+            &atlas_tex,
+            &atlas.indices,
+            (atlas.width, atlas.height, atlas.pages),
+            1,
+        );
+        // The colour pages (`docs/look/colour-sets.md`): RGBA8 and an R8
+        // mask, a layer a page, of their own size. Without colour sets, a
+        // single clear texel each, so the bind group is the same.
+        let size = if atlas.colour_pages > 0 {
+            (atlas.colour_width, atlas.colour_height, atlas.colour_pages)
+        } else {
+            (1, 1, 1)
+        };
+        let colour_tex = layers_texture(
             device,
             "colour atlas",
             size,
             wgpu::TextureFormat::Rgba8Unorm,
         );
-        let mask = layers_texture(device, "colour mask", size, wgpu::TextureFormat::R8Unorm);
-        write_layers(queue, &colour, &atlas.colour, size, 4);
-        write_layers(queue, &mask, &atlas.mask, size, 1);
-        (colour, mask)
-    } else {
-        let colour = layers_texture(
-            device,
-            "colour atlas",
-            (1, 1, 1),
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
-        let mask = layers_texture(
-            device,
-            "colour mask",
-            (1, 1, 1),
-            wgpu::TextureFormat::R8Unorm,
-        );
-        write_layers(queue, &colour, &[0; 4], (1, 1, 1), 4);
-        write_layers(queue, &mask, &[0], (1, 1, 1), 1);
-        (colour, mask)
-    };
-    let array_view = |tex: &wgpu::Texture| {
-        tex.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
+        let mask_tex = layers_texture(device, "colour mask", size, wgpu::TextureFormat::R8Unorm);
+        let mut next = 0;
+        if atlas.colour_pages == 0 {
+            write_layers(queue, &colour_tex, &[0; 4], (1, 1, 1), 4);
+            write_layers(queue, &mask_tex, &[0], (1, 1, 1), 1);
+            next = 1;
+        }
+        AtlasUpload {
+            atlas_tex,
+            colour_tex,
+            mask_tex,
+            size,
+            next,
+        }
+    }
+
+    /// Writes the next rows of the colour pages, about `budget` bytes of
+    /// them (at least a row), never across a page; whether all are written.
+    fn write(&mut self, queue: &wgpu::Queue, atlas: &Atlas, budget: usize) -> bool {
+        let (width, height, pages) = self.size;
+        let rows = height * pages;
+        let row_bytes = width as usize * 5;
+        while self.next < rows {
+            let page = self.next / height;
+            let y = self.next % height;
+            let n = (budget / row_bytes).clamp(1, (height - y) as usize) as u32;
+            for (tex, data, bpp) in [
+                (&self.colour_tex, &atlas.colour, 4u32),
+                (&self.mask_tex, &atlas.mask, 1),
+            ] {
+                let from = (page * height + y) as usize * width as usize * bpp as usize;
+                let to = from + n as usize * width as usize * bpp as usize;
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: 0, y, z: page },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &data[from..to],
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * bpp),
+                        rows_per_image: Some(n),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height: n,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            self.next += n;
+            if budget != usize::MAX {
+                break;
+            }
+        }
+        self.next >= rows
+    }
+
+    /// The sprites' bind group over the textures, once written.
+    fn bind(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        palette: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let array_view = |tex: &wgpu::Texture| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sprites"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&array_view(&self.atlas_tex)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(palette),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&array_view(&self.colour_tex)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&array_view(&self.mask_tex)),
+                },
+            ],
         })
-    };
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("sprites"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&array_view(&atlas_tex)),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(palette),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&array_view(&colour_tex)),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&array_view(&mask_tex)),
-            },
-        ],
-    })
+    }
 }
 
 fn layers_texture(

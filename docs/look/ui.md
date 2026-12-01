@@ -329,8 +329,12 @@ cannot disagree, and returns a `skin::Look { slot, state }`:
   area-filtered as before, a source at a time on every core
   (`sheets::par_map`). With per-match loading the colour frames are the
   match's architectures' (`Loadout`), so those are the looks baked; a set
-  loaded later (`App::ensure_world_art`, the editor's everything) is in
-  the atlas after the rebuild that loads it, and its pictures with it.
+  loaded later (`App::ensure_world_art`, the editor's everything, a tier
+  of an architecture's buildings: `docs/look/buildings.md`, "Only the
+  tiers in use") is in the atlas after the rebuild that loads it, and its
+  pictures with it. While a tier is not loaded, `variant` answers with the
+  architecture's look in the tier that is, and so does `hud_look`: the
+  HUD shows what the world draws, and its pictures are there.
 - **Why baked, not drawn scaled.** The sprite path would scale a frame at
   draw time, but a 250 px building down to 30 px by a nearest or bilinear
   sample, the two renderers' picking different texels, shimmers and differs

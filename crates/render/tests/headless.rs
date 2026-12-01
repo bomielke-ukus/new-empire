@@ -254,15 +254,29 @@ fn a_colour_frame_draws_as_the_rasteriser_draws_it() {
     // rasteriser does. Twice: with the atlas the renderer was made with,
     // and with it uploaded in place of another, as a match that brings
     // other architectures' buildings does (`docs/look/buildings.md`,
-    // "Memory").
+    // "Memory"); and a third time put up a row at a time, as an atlas
+    // built in the background is (`docs/look/buildings.md`, "Only the
+    // tiers in use").
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    for swapped in [false, true] {
-        let mut renderer = if swapped {
-            let mut r = Renderer::new(&device, &queue, format, &Atlas::placeholder());
-            r.upload_atlas(&device, &queue, &atlas);
-            r
-        } else {
-            Renderer::new(&device, &queue, format, &atlas)
+    for swapped in [0u8, 1, 2] {
+        let mut renderer = match swapped {
+            1 => {
+                let mut r = Renderer::new(&device, &queue, format, &Atlas::placeholder());
+                r.upload_atlas(&device, &queue, &atlas);
+                r
+            }
+            2 => {
+                let mut r = Renderer::new(&device, &queue, format, &Atlas::placeholder());
+                let mut up = r.begin_atlas_upload(&device, &queue, &atlas);
+                let mut slices = 1;
+                while !r.continue_atlas_upload(&queue, &mut up, &atlas, 1) {
+                    slices += 1;
+                }
+                assert_eq!(slices, atlas.colour_height * atlas.colour_pages);
+                r.finish_atlas_upload(&device, up);
+                r
+            }
+            _ => Renderer::new(&device, &queue, format, &atlas),
         };
         let clear = [51u8, 77, 102, 255];
         renderer.clear = wgpu::Color {
@@ -888,4 +902,102 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
         "never seen is black without it"
     );
     assert!(off[(hy as u32 * w + hx as u32) as usize][..3] == [0, 0, 0]);
+}
+
+/// What putting a match's atlas on the GPU costs the game's thread when an
+/// atlas built in the background is swapped in (`docs/look/buildings.md`,
+/// "Only the tiers in use"): the Greeks against the Egyptians, the Greeks
+/// in both tiers (the largest the swap uploads). Not a check: a report on
+/// the real art, run by hand; on a software driver it measures the copy
+/// more than any GPU:
+///
+/// ```sh
+/// cargo test --release -p render --test headless -- --ignored --nocapture upload
+/// ```
+#[test]
+#[ignore = "a report on the real art; run by hand"]
+fn atlas_upload_report() {
+    use sim::Civ;
+    use view::sprites::{Architectures, Loadout, SkinSpec, Tiers};
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let (Some(sprites), Some(look)) = (view::sheets::default_dir(), view::sheets::look_dir())
+    else {
+        return;
+    };
+    let (g, e) = (Some(Civ::Greeks), Some(Civ::Egyptians));
+    let loadout = Loadout::of_civs(&[g, e]).with_tiers(Tiers::of_sides(&[(g, 0), (g, 2), (e, 0)]));
+    let (sheets, _) = view::sheets::load_art_for(Some(&sprites), Some(&look), true, loadout);
+    let atlas = Atlas::with_sheets_spec(
+        &sheets,
+        view::sprites::ATLAS_PAGE_HEIGHT,
+        Some(SkinSpec::at_scale(1.25, Architectures::FIRST)),
+    );
+    drop(sheets);
+    let mut renderer = Renderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &Atlas::placeholder(),
+    );
+    println!(
+        "{loadout}: colour {}x{}x{}, {} MiB with masks",
+        atlas.colour_width,
+        atlas.colour_height,
+        atlas.colour_pages,
+        (atlas.colour.len() + atlas.mask.len()) >> 20
+    );
+    // A slice a frame, as the game swaps it in: the longest a frame waits.
+    for budget in [8usize << 20, 16 << 20, 32 << 20] {
+        let started = std::time::Instant::now();
+        let mut up = renderer.begin_atlas_upload(&device, &queue, &atlas);
+        let begun = started.elapsed();
+        let mut longest = std::time::Duration::ZERO;
+        let mut slices = 1;
+        loop {
+            let t = std::time::Instant::now();
+            let done = renderer.continue_atlas_upload(&queue, &mut up, &atlas, budget);
+            queue.submit([]);
+            if std::env::var_os("UPLOAD_SLICES").is_some() {
+                println!(
+                    "  slice {slices}: {:.1} ms",
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            longest = longest.max(t.elapsed());
+            if done {
+                break;
+            }
+            slices += 1;
+        }
+        let t = std::time::Instant::now();
+        renderer.finish_atlas_upload(&device, up);
+        let bound = t.elapsed();
+        if std::env::var_os("UPLOAD_SLICES").is_some() {
+            println!("  bound: {:.1} ms", bound.as_secs_f64() * 1000.0);
+        }
+        longest = longest.max(bound);
+        device.poll(wgpu::Maintain::Wait);
+        println!(
+            "in slices of {} MiB: begun (textures made) in {:.1} ms, then {slices} frames, \
+             the longest {:.1} ms; {} ms in all",
+            budget >> 20,
+            begun.as_secs_f64() * 1000.0,
+            longest.as_secs_f64() * 1000.0,
+            started.elapsed().as_millis()
+        );
+    }
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        renderer.upload_atlas(&device, &queue, &atlas);
+        let call = started.elapsed();
+        queue.submit([]);
+        device.poll(wgpu::Maintain::Wait);
+        println!(
+            "upload: {} ms in the call, {} ms until the GPU has it",
+            call.as_millis(),
+            started.elapsed().as_millis()
+        );
+    }
 }

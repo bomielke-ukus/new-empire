@@ -58,7 +58,8 @@ building, finished, half built or fallen, switches look at once, under
 the age-up glow; a site's stages and a ruin's rubble are the early or late
 set's own (each set has its stages and rubble), so they follow the look
 the owner's age gives. A building remembered in the fog keeps the age it
-was seen in (`sim::fog::Memory::age`), as before.
+was seen in (`sim::fog::Memory::age`), as before. A match's atlas holds
+only the tiers in use ("Memory", "Only the tiers in use").
 
 Early sets exist for every kind buildable before the Bronze Age
 (`crates/sim` `kinds.rs`: the Town Center, House, Storehouse, Barracks and
@@ -506,10 +507,12 @@ Egyptians against the Shang hold no Greek building.
   already takes to set the match up; after every tick,
   `App::ensure_world_art` loads the set of a unit that turns up without
   one. The editor asks for everything (a side's civilisation, and any
-  kind, is a click away); the title's diorama has no civilisations, so it
-  needs the first architecture and the units standing in its world
-  (`Loadout::of_world`), which a match's atlas usually covers: then it
-  does not reload on the way back to the title. At start, with the new art
+  kind, is a click away); the title's diorama needs its sides'
+  architectures in their ages' tiers (the Greeks and the Egyptians in the
+  Iron Age: the late looks) and the units standing in its world
+  (`Loadout::of_world`): when a match's atlas covers that, it does not
+  reload on the way back to the title. A match holds only the tiers of
+  its buildings' looks in use: see "Only the tiers in use" below. At start, with the new art
   on, the first architecture and every unit are loaded.
 - `mapview` loads everything, as the goldens always have, unless `--civ`
   or `--enemy-civ` names the civilisations: then only theirs.
@@ -603,3 +606,121 @@ with nothing given up, takes compressed textures:
   giving the mask texture only their rows would save the mask under the
   rest, 7 MiB of 175 (80% of the frames' area has some player colour).
   Not done.
+
+### Only the tiers in use
+
+A building is drawn in its owner's tier (early before the Bronze Age, late
+from it on: "Early looks"), and every building of a side switches with it
+when it advances, so most of a match is spent with each architecture in
+one tier. Holding both tiers of every architecture in play cost a Greeks
+against Egyptians match 215 MiB of colour pages; a match's atlas now holds
+only the tiers in use.
+
+- **What is a tier's.** `view::sprites::Tiers` is two bits an
+  architecture, early and late; `Loadout::tiers` says which an atlas holds
+  (only of its architectures). `worth_decoding` keeps a building's colour
+  set if it is drawn in a tier the loadout holds for its architecture
+  (`set_tiers`, as `pick_variant` picks): `<kind>_early` early only; the
+  set named without an age late only when the kind has an early look, in
+  both when it has none (the temple, the Egyptian farm: loaded with
+  either); a `_tool` set in both unless a `_bronze` one follows; `_bronze`
+  and `_iron` late. A first-architecture set kept as another's fallback
+  takes the tiers of any architecture in play. A load that does not know
+  the ages holds both: the editor (`Loadout::ALL`), `mapview` and the tests
+  (`Loadout::of_civs`, `From<Architectures>`), so nothing `mapview` draws
+  changes.
+- **What a match needs** (`Tiers`): `of_ages`, each side's tier;
+  `remembered`, the early tiers of the buildings the viewers remember in
+  the fog, which are drawn in the age they were seen in (an advance out of
+  sight is not given away), read only while an atlas holds an early tier
+  no side is in, every 20 ticks (`tiers::REMEMBERED_EVERY`); and `coming`,
+  the late tier of an architecture with a side before the Bronze Age whose
+  Town Center has the Bronze Age at the head of its queue with at most 20
+  seconds of it to go (`tiers::COMING_LEAD`; read from the world's
+  production queues, which the sim makes public). The fog remembers no age
+  its owner has not reached, and refreshes what is in sight when its owner
+  advances, so the remembered early tiers only ever go. In a replay every
+  side's fog counts (the viewer can be switched).
+- **When it changes.** `App::enter_match` loads what the match needs now
+  and what is coming (`App::match_loadout`: a new match, a saved game, a
+  replay, a scenario starting in any age), as before in the moment the
+  match is set up. After every tick `App::ensure_tiers` wants
+  `tiers::wanted(have, need, coming)`: what is needed and coming, and every
+  late tier held (no side goes back an age, so a late tier is never let
+  go in a match, and an advance abandoned near its end and begun again
+  loads it once). When that differs from what the atlas holds, and no
+  atlas is already being built, `tiers::ArtJob` builds it on a thread of
+  its own (`sheets::with_threads`, all cores but one: decode and pack
+  exactly as a load does). One job at a time: what changes meanwhile goes
+  into the next one, together. A built atlas that would lose a look drawn
+  now, or a unit loaded meanwhile (`tiers::may_replace`), is let go and
+  another built. Otherwise it goes up to the GPU 16 MiB a frame
+  (`Renderer::begin_atlas_upload`, `continue_atlas_upload`,
+  `finish_atlas_upload`, while the sprites are still drawn from the old
+  textures), and when all of it is there it is swapped in
+  (`App::swap_atlas`): the atlas, the loadout, the scenery made again (its
+  sprites point into the pages), the old atlas freed on another thread.
+  Its HUD pictures were baked for the skin as it was when it started;
+  `ensure_pictures` bakes them again if that has changed. A side's
+  advance so costs two swaps: its late tier, 20 seconds before the age,
+  in beside the early (the age then switches the looks on its tick, with
+  nothing to load); its early tier out, after it, once no side of that
+  architecture nor any building remembered is drawn in it. A match of four
+  sides advancing one after another loads each architecture's late tier
+  once and lets its early tier go once
+  (`tiers::tests::staggered_advances_load_each_tier_once`).
+- **Never a missing or wrong look.** Should the age come before its tier
+  (a slow machine, an age reached without the research), `Atlas::variant`
+  draws the architecture's look in the tier the atlas holds: after the
+  sets of the owner's architecture for the age, its early look
+  (`pick_variant`; the first architecture's through its stand-in, made of
+  the sets loaded), never another architecture's and never nothing; the
+  HUD's pictures follow (`hud_look` asks `variant`). The swap is between
+  frames: the frame before draws the old atlas from the old textures, the
+  frame after the new from the new.
+- **The editor** holds everything, and `ensure_tiers` does nothing there; a
+  playtest enters a match as any match does. Nothing changes with the new
+  art off (`App::art` is `None`).
+
+Measured (`atlas_memory`, release, 4 shared cores; colour pages with
+masks, the HUD's pictures at 1.25x; "both" is the moment between a side's
+late tier coming in and its early tier going):
+
+| match | before | now |
+|-------|--------|-----|
+| Greeks v Egyptians, both before the Bronze Age | 215.0 | 180.0 |
+| .. the Greeks' late tier coming (both Greek tiers, Egyptian early) | 215.0 | 200.0 |
+| .. the Greeks in the Bronze Age, the Egyptians not | 215.0 | 182.5 |
+| .. both in the Bronze Age | 215.0 | 185.0 |
+| .. both in it, an Egyptian building remembered from the Stone Age | 215.0 | 200.0 |
+| Greeks only, before / in the Bronze Age | 155.0 | 135.0 / 137.5 |
+| four architectures, before / in the Bronze Age | 320.0 | 257.5 / 262.5 |
+
+A tier change, measured in the app's test match (release, background
+thread on three of four shared cores): read 200 to 250 ms, packed 330 to
+580 ms, 0.55 to 0.8 s in all, against 20 seconds of lead. On the game's
+thread: the upload in slices (on the software Vulkan driver, `render`'s
+`atlas_upload_report`, 200 MiB: 1.3 to 1.5 ms a 8 MiB slice; one slice,
+the first submit after the textures are made, takes 130 to 160 ms there,
+which is the driver zero-filling the new 160 MiB layer on the CPU; a GPU
+clears it itself), then the swap: the scenery 2.4 ms on a 240 x 240 map,
+the old atlas freed elsewhere (5 to 25 ms there). Not measured on a real
+GPU here.
+
+What is left: the moment both of a side's tiers are held (20 seconds and
+the background load before its advance, the background load after) and,
+for as long as the viewer remembers one of an enemy's buildings as it was
+before the Bronze Age, that enemy's early tier: 200 MiB for the Greeks
+against the Egyptians. Keeping only the early looks of the kinds
+remembered would save a few MiB of the 17.5, not the rest; drawing a
+remembered building in its owner's look now would give the advance away.
+
+Tested: `a_match_loads_only_the_tiers_in_use`,
+`a_look_falls_back_to_the_tier_loaded`, the app's
+`ageing_up_loads_the_late_tier_and_lets_the_early_go` (the job held back
+until after the age: drawn in the early look meanwhile, then swapped,
+then the early tier let go, two swaps and no more),
+`an_early_look_remembered_stays_until_seen_again_and_a_replay_follows`,
+`a_match_entered_in_the_iron_age_loads_only_the_late_looks`, the `tiers`
+module's tests, and the GPU's `a_colour_frame_draws_as_the_rasteriser_draws_it`
+(the atlas also put up a row at a time).

@@ -2443,68 +2443,290 @@ impl Units {
     }
 }
 
+/// Which tiers of its buildings' looks an atlas holds for each
+/// architecture (`docs/look/buildings.md`, "Memory", "Only the tiers in
+/// use"): the early look (the Stone and Tool Ages', the sets
+/// `<kind>[_<arch>]_early`) and the late (the Bronze and Iron Ages', the
+/// sets named without an age). A set an architecture draws in ages of both
+/// tiers (one of a kind with no early look: the temple, the Egyptian farm)
+/// is in both, so it is loaded with either.
+///
+/// Two bits an architecture (by [`arch_index`]): `1 << 2 * arch` the early
+/// tier, `2 << 2 * arch` the late.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Tiers(u8);
+
+impl Tiers {
+    /// Neither tier of any architecture.
+    pub const NONE: Tiers = Tiers(0);
+    /// Both tiers of every architecture: whatever the ages.
+    pub const BOTH: Tiers = Tiers(0xFF);
+    /// The early tier of every architecture.
+    pub const EARLY: Tiers = Tiers(0x55);
+    /// The late tier of every architecture.
+    pub const LATE: Tiers = Tiers(0xAA);
+
+    /// The tier an owner of architecture `arch` in age `age` (by
+    /// [`sim::Age::index`]) is drawn in: the early before the Bronze Age
+    /// ([`EARLY_UNTIL`]), the late from it on.
+    pub fn for_age(arch: u8, age: u8) -> Tiers {
+        let bit = if age < EARLY_UNTIL { 1 } else { 2 };
+        Tiers(bit << (2 * (arch & 3)))
+    }
+
+    /// Whether the early tier of `arch` is among these.
+    pub fn early(self, arch: u8) -> bool {
+        arch < 4 && self.0 & 1 << (2 * arch) != 0
+    }
+
+    /// Whether the late tier of `arch` is among these.
+    pub fn late(self, arch: u8) -> bool {
+        arch < 4 && self.0 & 2 << (2 * arch) != 0
+    }
+
+    /// These and those of `other`.
+    pub fn union(self, other: Tiers) -> Tiers {
+        Tiers(self.0 | other.0)
+    }
+
+    /// Those among these and `other`.
+    pub fn intersect(self, other: Tiers) -> Tiers {
+        Tiers(self.0 & other.0)
+    }
+
+    /// Whether every one of `other` is among these.
+    pub fn covers(self, other: Tiers) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// These, of the architectures `archs` only.
+    pub fn of(self, archs: Architectures) -> Tiers {
+        let mask = (0..4u8)
+            .filter(|&a| archs.contains(a))
+            .fold(0u8, |m, a| m | 3 << (2 * a));
+        Tiers(self.0 & mask)
+    }
+
+    /// Whether these hold no tier at all.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The tiers of sides each playing a civilisation (`None`: none, which
+    /// builds in the first architecture) in an age (by
+    /// [`sim::Age::index`]).
+    pub fn of_sides(sides: &[(Option<sim::Civ>, u8)]) -> Tiers {
+        sides.iter().fold(Tiers::NONE, |t, &(civ, age)| {
+            let arch = civ.map_or(0, |c| arch_index(c.info().architecture));
+            t.union(Tiers::for_age(arch, age))
+        })
+    }
+
+    /// The tiers the sides of `sim`'s match are drawn in now, each in its
+    /// age: every building of a side switches look with it when it
+    /// advances (`docs/look/buildings.md`, "Early looks").
+    pub fn of_ages(sim: &sim::Simulation) -> Tiers {
+        let sides: Vec<(Option<sim::Civ>, u8)> = (0..sim.players().len())
+            .map(|p| {
+                let p = p as sim::PlayerId;
+                (
+                    sim.civ(p),
+                    sim.player(p).map_or(0, |pl| pl.age.index() as u8),
+                )
+            })
+            .collect();
+        Tiers::of_sides(&sides)
+    }
+
+    /// The early tiers the buildings `viewers` remember in the fog are drawn
+    /// in: a building is drawn from memory in the age it was seen in
+    /// (`sim::fog::Memory::age`), so an enemy's Stone Age house seen once
+    /// stays that house until it is seen again, whatever its owner's age
+    /// now. Only the early tiers: the fog remembers no age its owner has not
+    /// reached, so a late look remembered is a late look its owner is drawn
+    /// in now. Nodes and the units' kinds are left out (they have no tiers).
+    pub fn remembered(sim: &sim::Simulation, viewers: &[sim::PlayerId]) -> Tiers {
+        let sides = sim.players().len();
+        let mut t = Tiers::NONE;
+        for &v in viewers {
+            let Some(fog) = sim.fog(v) else {
+                continue;
+            };
+            for (_, m) in fog.memories() {
+                if m.age >= EARLY_UNTIL || m.owner as usize >= sides {
+                    continue;
+                }
+                let info = kinds::info(m.kind);
+                if info.mobile || !info.buildable {
+                    continue;
+                }
+                let arch = sim
+                    .civ(m.owner)
+                    .map_or(0, |c| arch_index(c.info().architecture));
+                t = t.union(Tiers::for_age(arch, m.age));
+                if t.covers(Tiers::EARLY) {
+                    return t;
+                }
+            }
+        }
+        t
+    }
+
+    /// The late tiers about to be needed: those of the architectures with a
+    /// side before the Bronze Age researching it at a Town Center
+    /// (`sim::tech::AGE_BRONZE` at the head of its queue) with at most
+    /// `within` ticks of the research to go. Read from the world's
+    /// production queues, as the HUD reads them. The research takes a
+    /// minute and a half: asked for its last few seconds, the late tier is
+    /// loaded in time for the advance, and not held beside the early for
+    /// the whole minute and a half (nor for an advance abandoned).
+    pub fn coming(sim: &sim::Simulation, within: u32) -> Tiers {
+        // Only the sides that could still need one: before the Bronze Age.
+        let mut candidates: Vec<(sim::PlayerId, u8)> = Vec::new();
+        for p in 0..sim.players().len() {
+            let p = p as sim::PlayerId;
+            let age = sim.player(p).map_or(0, |pl| pl.age.index() as u8);
+            if age < EARLY_UNTIL {
+                let arch = sim.civ(p).map_or(0, |c| arch_index(c.info().architecture));
+                candidates.push((p, arch));
+            }
+        }
+        if candidates.is_empty() {
+            return Tiers::NONE;
+        }
+        let total = sim::tech::info(sim::tech::AGE_BRONZE).map_or(0, |t| t.ticks());
+        let world = sim.world();
+        let mut t = Tiers::NONE;
+        for s in world.slots() {
+            let i = s.index();
+            let Some(head) = world
+                .production
+                .get(i)
+                .and_then(Option::as_ref)
+                .and_then(|p| p.queue.first())
+            else {
+                continue;
+            };
+            if head.item != sim::orders::Item::Tech(sim::tech::AGE_BRONZE)
+                || total.saturating_sub(head.progress) > within
+            {
+                continue;
+            }
+            if let Some(&(_, arch)) = candidates.iter().find(|&&(p, _)| p == world.owner[i]) {
+                t = t.union(Tiers::for_age(arch, EARLY_UNTIL));
+            }
+        }
+        t
+    }
+}
+
+impl std::fmt::Display for Tiers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = ["Greek", "Egyptian", "Mesopotamian", "Asian"];
+        let on: Vec<String> = (0..4u8)
+            .filter(|&a| self.early(a) || self.late(a))
+            .map(|a| {
+                let which = match (self.early(a), self.late(a)) {
+                    (true, true) => "early and late",
+                    (true, false) => "early",
+                    _ => "late",
+                };
+                format!("{} {which}", names[a as usize])
+            })
+            .collect();
+        f.write_str(&on.join(", "))
+    }
+}
+
 /// What an atlas holds with the new art on: the colour buildings of some
-/// architectures and the colour sets of some units (`docs/look/buildings.md`
-/// and `docs/look/units.md`, "Memory"); everything else is always there.
+/// architectures, in some tiers, and the colour sets of some units
+/// (`docs/look/buildings.md` and `docs/look/units.md`, "Memory");
+/// everything else is always there.
+///
+/// Its tiers are only ever of its architectures ([`Tiers::of`]), so two
+/// loadouts holding the same are equal.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Loadout {
     /// Whose buildings.
     pub archs: Architectures,
     /// Which units.
     pub units: Units,
+    /// Which tiers of their buildings' looks: both for a load that does
+    /// not know the ages (the editor, `mapview`), those in use for a match
+    /// ([`Loadout::of_match`]).
+    pub tiers: Tiers,
 }
 
 impl From<Architectures> for Loadout {
-    /// Those architectures' buildings and every unit.
+    /// Those architectures' buildings in both tiers and every unit.
     fn from(archs: Architectures) -> Loadout {
         Loadout {
             archs,
             units: Units::ALL,
+            tiers: Tiers::BOTH.of(archs),
         }
     }
 }
 
 impl Loadout {
-    /// The first architecture and every unit: the title's diorama, whose
-    /// sides have no civilisation.
+    /// The first architecture in both tiers and every unit.
     pub const FIRST: Loadout = Loadout {
         archs: Architectures::FIRST,
         units: Units::ALL,
+        tiers: Tiers(0b11),
     };
-    /// Everything: the editor, where a side's civilisation and any kind
-    /// are a click away.
+    /// Everything: the editor, where a side's civilisation, its age and any
+    /// kind are a click away.
     pub const ALL: Loadout = Loadout {
         archs: Architectures::ALL,
         units: Units::ALL,
+        tiers: Tiers::BOTH,
     };
 
-    /// What the match `sim` holds needs: its sides' architectures, the
-    /// units they can have and the kinds in its world.
+    /// What the match `sim` holds needs now: its sides' architectures in
+    /// the tiers of their ages ([`Tiers::of_ages`]), the units they can
+    /// have and the kinds in its world.
     pub fn of_match(sim: &sim::Simulation) -> Loadout {
+        let archs = Architectures::of_match(sim);
         Loadout {
-            archs: Architectures::of_match(sim),
+            archs,
             units: Units::of_match(sim),
+            tiers: Tiers::of_ages(sim).of(archs),
         }
     }
 
     /// What drawing the world of `sim` as it stands needs: its sides'
-    /// architectures and the kinds in it, and no unit it does not hold (the
-    /// menu's diorama, which a match's atlas covers).
+    /// architectures in the tiers of their ages and the kinds in it, and
+    /// no unit it does not hold (the menu's diorama, which a match's atlas
+    /// covers).
     pub fn of_world(sim: &sim::Simulation) -> Loadout {
+        let archs = Architectures::of_match(sim);
         Loadout {
-            archs: Architectures::of_match(sim),
+            archs,
             units: Units::NONE.with_world(sim),
+            tiers: Tiers::of_ages(sim).of(archs),
         }
     }
 
-    /// For sides playing `civs`, a `None` one with no civilisation.
+    /// For sides playing `civs`, a `None` one with no civilisation, in
+    /// both tiers (whatever their ages: `mapview`, the tests).
     pub fn of_civs(civs: &[Option<sim::Civ>]) -> Loadout {
+        let archs = Architectures::of_sides(civs);
         Loadout {
-            archs: Architectures::of_sides(civs),
+            archs,
             units: civs
                 .iter()
                 .map(|&c| Units::of_civ(c))
                 .fold(Units::NONE, |a, u| Units(a.0 | u.0)),
+            tiers: Tiers::BOTH.of(archs),
+        }
+    }
+
+    /// These with the tiers `tiers` (of these architectures only).
+    pub fn with_tiers(self, tiers: Tiers) -> Loadout {
+        Loadout {
+            tiers: tiers.of(self.archs),
+            ..self
         }
     }
 
@@ -2518,7 +2740,9 @@ impl Loadout {
         }
     }
 
-    /// Whether a colour set of this name is loaded with these.
+    /// Whether a colour set of this name is loaded with these, as far as
+    /// its architecture and kind tell: which tier a set is in depends on
+    /// the kind's other sets too ([`worth_decoding`]).
     pub fn keeps(self, set_name: &str) -> bool {
         self.archs.keeps(set_name)
             && set_target(set_name).is_none_or(|(kind, _, _)| self.units.contains(kind))
@@ -2526,7 +2750,9 @@ impl Loadout {
 
     /// Whether every one of `other` is among these.
     pub fn covers(self, other: Loadout) -> bool {
-        self.archs.covers(other.archs) && self.units.covers(other.units)
+        self.archs.covers(other.archs)
+            && self.units.covers(other.units)
+            && self.tiers.covers(other.tiers)
     }
 }
 
@@ -2534,10 +2760,15 @@ impl std::fmt::Display for Loadout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let all = Units::ALL.len();
         let n = self.units.len();
+        write!(f, "{} buildings", self.archs)?;
+        // The tiers only when not both of every architecture held.
+        if self.tiers != Tiers::BOTH.of(self.archs) {
+            write!(f, " ({})", self.tiers)?;
+        }
         if n == all {
-            write!(f, "{} buildings, every unit", self.archs)
+            write!(f, ", every unit")
         } else {
-            write!(f, "{} buildings, {n} of {all} units", self.archs)
+            write!(f, ", {n} of {all} units")
         }
     }
 }
@@ -2572,6 +2803,25 @@ pub fn worth_decoding(sets: &[(&str, bool)], loadout: Loadout) -> Vec<bool> {
             return false;
         }
         let of_kind = &by_kind[&kind];
+        // The tiers it is drawn in, against those the loadout holds: its
+        // architecture's, or for a fallback any architecture's. Only for a
+        // kind with a look for an age (an early look): every set of any
+        // other kind is drawn in every age.
+        let (_, age, _) = set_target(name).expect("a kind's set");
+        let (in_early, in_late) = set_tiers(of_kind, age, arch);
+        let (want_early, want_late) = if loadout.archs.contains(arch) {
+            (loadout.tiers.early(arch), loadout.tiers.late(arch))
+        } else {
+            (0..4u8)
+                .filter(|&a| loadout.archs.contains(a))
+                .fold((false, false), |(e, l), a| {
+                    (e || loadout.tiers.early(a), l || loadout.tiers.late(a))
+                })
+        };
+        let aged = of_kind.iter().any(|&(_, g, _)| g != 0);
+        if aged && !(in_early && want_early || in_late && want_late) {
+            return false;
+        }
         if of_kind.iter().all(|&(_, _, a)| a == 0) {
             // No architecture to choose between: units, resources, trees.
             return true;
@@ -2624,6 +2874,24 @@ pub fn worth_decoding(sets: &[(&str, bool)], loadout: Loadout) -> Vec<bool> {
                 || left_out_unit)
         })
         .collect()
+}
+
+/// Which tiers ([`Tiers`]) a kind's colour set of age `age` (by
+/// [`set_target`]) and architecture `arch` is drawn in, `(early, late)`,
+/// given the kind's colour sets `of_kind` (`(index, age, architecture)`):
+/// as [`pick_variant`] picks. An early look only before the Bronze Age; the
+/// set named without an age before it only if there is no early look, and
+/// from it on unless a Tool or Bronze Age set wins; a
+/// Tool Age set in the Tool Age, and on unless a Bronze Age one wins; a
+/// Bronze or Iron Age set only from the Bronze Age.
+fn set_tiers(of_kind: &[(usize, u8, u8)], age: u8, arch: u8) -> (bool, bool) {
+    let has = |g: u8| of_kind.iter().any(|&(_, ga, a)| a == arch && ga == g);
+    match age {
+        EARLY => (true, false),
+        0 => (!has(EARLY), !has(1) && !has(2)),
+        1 => (true, !has(2)),
+        _ => (false, true),
+    }
 }
 
 /// The kind a rendered sprite set draws, the age and the architecture, by
@@ -2893,13 +3161,21 @@ fn pick_variant(
             .flatten()
     };
     // The architecture's own look, of the latest age it has one for;
-    // without one, the first set's.
+    // without one, the first set's. An atlas holding only the early tier of
+    // an architecture whose side has just reached the Bronze Age (its late
+    // tier still loading, `docs/look/buildings.md`, "Only the tiers in
+    // use") draws its early look meanwhile, not another's: the set named
+    // without an age is always there beside an early one when both tiers
+    // are loaded, so this changes nothing then. (The first architecture's
+    // early look stands in the same way through `stand_ins`, built from
+    // the sets loaded.)
     if arch > 0 {
         if let Some(id) = (1..=age)
             .rev()
             .find_map(|a| variants.get(&(kind, a, arch)).copied())
             .or_else(|| early(arch))
             .or_else(|| variants.get(&(kind, 0, arch)).copied())
+            .or_else(|| variants.get(&(kind, EARLY, arch)).copied())
         {
             return id;
         }
@@ -4645,6 +4921,128 @@ mod tests {
             worth_decoding(&sets, two),
             [true, true, true, true, false, false]
         );
+    }
+
+    /// Only the tiers in use (`docs/look/buildings.md`, "Memory"): a
+    /// match's atlas holds an architecture's early looks while a side of it
+    /// is before the Bronze Age and its late looks once one is in it (or
+    /// about to be); a set drawn in both tiers (a kind with no early look:
+    /// the temple, the Egyptian farm) is loaded with either. A load that
+    /// does not know the ages (`mapview`, the editor) has both.
+    #[test]
+    fn a_match_loads_only_the_tiers_in_use() {
+        use sim::Civ;
+        let sets = [
+            ("house", true),
+            ("house_early", true),
+            ("house_egyptian", true),
+            ("house_egyptian_early", true),
+            ("farm", true),
+            ("farm_early", true),
+            ("farm_egyptian", true),
+            ("temple", true),
+            ("temple_egyptian", true),
+            ("house_asian_early", true),
+        ];
+        let two = Loadout::of_civs(&[Some(Civ::Greeks), Some(Civ::Egyptians)]);
+        let tiers = |sides: &[(Civ, u8)]| {
+            let sides: Vec<(Option<Civ>, u8)> = sides.iter().map(|&(c, a)| (Some(c), a)).collect();
+            two.with_tiers(Tiers::of_sides(&sides))
+        };
+        let (g, e) = (Civ::Greeks, Civ::Egyptians);
+        // Both in the Stone Age.
+        assert_eq!(
+            worth_decoding(&sets, tiers(&[(g, 0), (e, 1)])),
+            [false, true, false, true, false, true, true, true, true, false]
+        );
+        // The Greeks in the Bronze Age, the Egyptians not.
+        assert_eq!(
+            worth_decoding(&sets, tiers(&[(g, 2), (e, 0)])),
+            [true, false, false, true, true, false, true, true, true, false]
+        );
+        // A Greek side in each tier: both of theirs.
+        assert_eq!(
+            worth_decoding(&sets, tiers(&[(g, 3), (g, 0), (e, 3)])),
+            [true, true, true, false, true, true, true, true, true, false]
+        );
+        // Not knowing the ages: everything of theirs.
+        assert_eq!(
+            worth_decoding(&sets, two),
+            [true, true, true, true, true, true, true, true, true, false]
+        );
+        assert_eq!(two.tiers, Tiers::BOTH.of(two.archs));
+        assert!(two.covers(tiers(&[(g, 0), (e, 3)])));
+        assert!(!tiers(&[(g, 0), (e, 3)]).covers(tiers(&[(g, 2), (e, 3)])));
+        // Sets named for an age: each tier holds those its ages draw.
+        let aged = [
+            ("house", true),
+            ("house_early", true),
+            ("house_tool", true),
+            ("house_bronze", true),
+        ];
+        let greek = Loadout::of_civs(&[Some(g)]);
+        assert_eq!(
+            worth_decoding(&aged, greek.with_tiers(Tiers::EARLY)),
+            [false, true, true, false]
+        );
+        assert_eq!(
+            worth_decoding(&aged, greek.with_tiers(Tiers::LATE)),
+            [false, false, false, true]
+        );
+        assert_eq!(
+            worth_decoding(&aged[..3], greek.with_tiers(Tiers::LATE)),
+            [false, false, true]
+        );
+    }
+
+    /// While an architecture's late tier is not loaded yet (its side has
+    /// just reached the Bronze Age and the atlas with it is still being
+    /// built), its buildings are drawn in its early look, never another
+    /// architecture's nor nothing; and the other way about. With both
+    /// tiers loaded nothing changes (`an_early_look_draws_...`).
+    #[test]
+    fn a_look_falls_back_to_the_tier_loaded() {
+        use crate::sheets::fixture;
+        let house = kinds::HOUSE;
+        let early = |arch| look_id(house, EARLY, arch);
+        // The Greeks in both tiers, the Egyptians in the early only.
+        let a = Atlas::with_sheets(&[
+            fixture::building("fallback", "house"),
+            fixture::building("fallback", "house_early"),
+            fixture::building("fallback", "house_egyptian_early"),
+        ]);
+        for age in 0..4u8 {
+            let id = a.variant(house, age, 1);
+            assert_eq!(
+                id,
+                early(1),
+                "the Egyptians' own, not the Greek, in age {age}"
+            );
+            assert!(a.frame(id, 0).is_some());
+        }
+        assert_eq!(a.variant(house, 2, 0), house);
+        // Early only, both: each its own early look in every age.
+        let a = Atlas::with_sheets(&[
+            fixture::building("fallback", "house_early"),
+            fixture::building("fallback", "house_egyptian_early"),
+        ]);
+        for age in 0..4u8 {
+            for arch in [0, 1] {
+                let id = a.variant(house, age, arch);
+                assert_eq!(id, early(arch), "{arch} in age {age}");
+                assert!(a.frame(id, 0).is_some());
+            }
+        }
+        // Late only (a replay's viewer gone back, a save): the late looks.
+        let a = Atlas::with_sheets(&[
+            fixture::building("fallback", "house"),
+            fixture::building("fallback", "house_egyptian"),
+        ]);
+        for age in 0..4u8 {
+            assert_eq!(a.variant(house, age, 0), house);
+            assert_eq!(a.variant(house, age, 1), look_id(house, 0, 1));
+            assert!(a.frame(a.variant(house, age, 1), 0).is_some());
+        }
     }
 
     /// The new units (`docs/look/units.md`): with their colour sets in, a

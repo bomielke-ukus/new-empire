@@ -11,7 +11,7 @@ use std::time::Instant;
 use sim::Civ;
 use view::sheets;
 use view::skin;
-use view::sprites::{Architectures, Atlas, Loadout, SkinSpec};
+use view::sprites::{Architectures, Atlas, Loadout, SkinSpec, Tiers};
 
 /// The default HUD size (125 %) on a 1x display, which the report bakes the
 /// HUD's pictures for.
@@ -68,10 +68,26 @@ fn loadout_of(civs: Option<&[Civ]>, editor: bool) -> (Loadout, Architectures) {
     )
 }
 
+/// The loadout and the buttons' architectures for a match of `sides`, each
+/// a civilisation in an age (by `sim::Age::index`), the first of whom plays:
+/// only the tiers of their ages (`docs/look/buildings.md`, "Only the tiers
+/// in use").
+fn tiered(sides: &[(Civ, u8)]) -> (Loadout, Architectures) {
+    let civs: Vec<Option<Civ>> = sides.iter().map(|&(c, _)| Some(c)).collect();
+    let ages: Vec<(Option<Civ>, u8)> = sides.iter().map(|&(c, a)| (Some(c), a)).collect();
+    (
+        Loadout::of_civs(&civs).with_tiers(Tiers::of_sides(&ages)),
+        Architectures::of_sides(&civs[..1]),
+    )
+}
+
 fn report(label: &str, new_art: bool, civs: Option<&[Civ]>, editor: bool) {
+    report_for(label, new_art, loadout_of(civs, editor));
+}
+
+fn report_for(label: &str, new_art: bool, (archs, buttons): (Loadout, Architectures)) {
     let sprites = sheets::default_dir();
     let look = new_art.then(sheets::look_dir).flatten();
-    let (archs, buttons) = loadout_of(civs, editor);
     let spec = SkinSpec::at_scale(device_scale(), buttons);
     // The median of three loads' times.
     let mut runs = Vec::new();
@@ -119,6 +135,37 @@ fn report(label: &str, new_art: bool, civs: Option<&[Civ]>, editor: bool) {
         decoded.as_millis(),
         packed.as_millis(),
     );
+    // What the game's thread pays when an atlas built in the background is
+    // swapped in, beside its upload: the scenery made again (its sprites
+    // point into the pages), on the largest map, and the old atlas freed
+    // (which the game does on another thread).
+    if new_art && std::env::var_os("ATLAS_SWAP").is_some() {
+        let sim = sim::Simulation::new(
+            1,
+            sim::SimConfig {
+                map: sim::MapSpec {
+                    kind: sim::MapKind::Continental,
+                    size: 240,
+                    players: 2,
+                },
+                ..sim::SimConfig::default()
+            },
+        );
+        let started = Instant::now();
+        let scenery = view::scenery::Scenery::new(sim.map(), sim.seed(), &atlas);
+        let made = started.elapsed();
+        let copy = Atlas::with_sheets_spec(&[], view::sprites::ATLAS_PAGE_HEIGHT, None);
+        let old = std::mem::replace(&mut atlas, copy);
+        let started = Instant::now();
+        drop(old);
+        println!(
+            "    swap: scenery on 240x240 ({} pieces) {:.1} ms; freeing the old atlas {:.1} ms",
+            scenery.len(),
+            made.as_secs_f64() * 1000.0,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        return;
+    }
     // The cost of the UI scale changing: the pictures baked again for 2x.
     if new_art {
         let again = SkinSpec::at_scale(2.0 * device_scale(), buttons);
@@ -211,6 +258,32 @@ fn atlas_memory_report() {
         false,
     );
     report("all four (editor)", true, None, true);
+    // Only the tiers in use: a match's atlas in the common states.
+    let (g, e) = (Civ::Greeks, Civ::Egyptians);
+    report_for("G v E, Stone (early)", true, tiered(&[(g, 0), (e, 0)]));
+    report_for("G v E, G Bronze, E Tool", true, tiered(&[(g, 2), (e, 1)]));
+    report_for(
+        "  .. G early still kept",
+        true,
+        tiered(&[(g, 2), (g, 0), (e, 1)]),
+    );
+    report_for(
+        "  .. both G tiers + E late",
+        true,
+        tiered(&[(g, 2), (g, 0), (e, 1), (e, 2)]),
+    );
+    report_for("G v E, both Bronze", true, tiered(&[(g, 2), (e, 2)]));
+    report_for(
+        "  .. E early remembered",
+        true,
+        tiered(&[(g, 2), (e, 2), (e, 0)]),
+    );
+    report_for("Greeks only, Stone", true, tiered(&[(g, 0), (g, 0)]));
+    report_for("Greeks only, Bronze", true, tiered(&[(g, 2), (g, 2)]));
+    let four = [g, e, Civ::Assyrians, Civ::Shang];
+    let at = |age: u8| four.iter().map(|&c| (c, age)).collect::<Vec<_>>();
+    report_for("four archs, Stone", true, tiered(&at(0)));
+    report_for("four archs, Bronze", true, tiered(&at(2)));
 }
 
 /// The HUD's pictures at the default scale take a few MiB of the colour
