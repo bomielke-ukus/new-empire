@@ -412,6 +412,51 @@ pub fn bucket(s: f32) -> usize {
         .unwrap_or(0)
 }
 
+/// Which device scales the HUD's pictures (icons, button pictures,
+/// portraits, chips) are baked at (`docs/look/ui.md`, "Pictures: size"). The
+/// painter draws every picture at the one icon bucket its device scale
+/// (UI scale x display density) is nearest to, so an atlas holds that bucket's
+/// and no other's, and is baked again when the scale moves to another
+/// (`crate::sprites::Atlas::rebake_pictures`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pictures {
+    /// At every icon bucket: for tests and tools that draw at several
+    /// scales from one atlas.
+    Every,
+    /// At this icon bucket alone (below [`ICON_BUCKETS`]).
+    At(u8),
+}
+
+impl Pictures {
+    /// The bucket the painter draws pictures at for a device scale: the
+    /// skin's nearest, no larger than the icon buckets go.
+    pub fn bucket_for(device_scale: f32) -> u8 {
+        bucket(device_scale).min(ICON_BUCKETS - 1) as u8
+    }
+
+    /// The pictures a window drawing at `device_scale` (device px per HUD
+    /// px) needs.
+    pub fn at_scale(device_scale: f32) -> Pictures {
+        Pictures::At(Pictures::bucket_for(device_scale))
+    }
+
+    /// The icon buckets baked.
+    pub fn buckets(self) -> std::ops::Range<usize> {
+        match self {
+            Pictures::Every => 0..ICON_BUCKETS,
+            Pictures::At(b) => b as usize..b as usize + 1,
+        }
+    }
+
+    /// The bucket the HUD's probes ask about, one that is baked.
+    pub fn probe(self) -> u8 {
+        match self {
+            Pictures::Every => 0,
+            Pictures::At(b) => b,
+        }
+    }
+}
+
 /// The flat colours the skin fills with, by index.
 pub const SOLIDS: [Rgba; 27] = [
     PARCHMENT,
@@ -1080,7 +1125,21 @@ pub struct Source {
     pub rgba: Vec<u8>,
     /// The owner's colour.
     pub mask: Vec<u8>,
+    /// Which of its pictures anything draws ([`WANT_QUEUE`] and the rest):
+    /// only these are made.
+    pub wants: u8,
 }
+
+/// A picture the queue's box shows: [`Look::index`] 0.
+pub const WANT_QUEUE: u8 = 1;
+/// A command button's big picture ([`BIG`]).
+pub const WANT_BIG: u8 = 2;
+/// The selection panel's portrait ([`PANEL`]).
+pub const WANT_PANEL: u8 = 4;
+/// The small cropped picture ([`SMALL_CROP`]): a chip, or a narrow button.
+pub const WANT_CROP: u8 = 8;
+/// All four.
+pub const WANT_ALL: u8 = 15;
 
 /// The kinds whose art the icons and portraits are made from: the
 /// resources', and every kind that can be built or trained.
@@ -1213,18 +1272,22 @@ fn shrink_box(
     out
 }
 
-/// The pictures of one source at every icon scale: the portrait, the
-/// command button's, the selection panel's and the small cropped one
-/// (`Look::index`) for a look that stands; the selection panel's alone for
-/// a site's stage . Filed under `PORTRAIT_ID + kind` at the
-/// source's [`Look`].
-fn portraits(src: &Source) -> Vec<SkinFrame> {
+/// The pictures of one source at the icon scales `pictures` asks for: of
+/// the portrait, the command button's, the selection panel's and the small
+/// cropped one (`Look::index`) those `src.wants` names, for a look that
+/// stands; the selection panel's alone for a site's stage. Filed under
+/// `PORTRAIT_ID + kind` at the source's [`Look`].
+fn portraits(src: &Source, pictures: Pictures) -> Vec<SkinFrame> {
     let solid = solid_mask(src);
     let whole = trim(src, &solid, None);
     let standing = src.look.state == STATE_STANDING;
-    let cropped = standing.then(|| trim(src, &solid, crop_box(src))).flatten();
+    let wants = |w: u8| src.wants & w != 0;
+    let cropped = (standing && (wants(WANT_BIG) || wants(WANT_CROP)))
+        .then(|| trim(src, &solid, crop_box(src)))
+        .flatten();
     let mut out = Vec::new();
-    for (bi, &s) in BUCKETS.iter().take(ICON_BUCKETS).enumerate() {
+    for bi in pictures.buckets() {
+        let s = BUCKETS[bi];
         let key = (PORTRAIT_ID + src.kind, src.look.facing(bi as u8));
         let mut push = |mut f: SkinFrame, pic: u8| {
             f.index = src.look.index(pic);
@@ -1232,14 +1295,18 @@ fn portraits(src: &Source) -> Vec<SkinFrame> {
         };
         let h = (PORTRAIT_H * s).round() as u32;
         let (pw, ph) = ((PANEL_W * s).round() as u32, (PANEL_H * s).round() as u32);
-        if standing {
+        if standing && wants(WANT_QUEUE) {
             push(shrink_box(src, &solid, whole, key, h * 2, h), 0);
+        }
+        if standing && wants(WANT_BIG) {
             let hb = (BIG_H * s).round() as u32;
             let big = shrink_box(src, &solid, cropped, key, (36.0 * s).round() as u32, hb);
             push(big, BIG);
         }
-        push(shrink_box(src, &solid, whole, key, pw, ph), PANEL);
-        if standing {
+        if wants(WANT_PANEL) {
+            push(shrink_box(src, &solid, whole, key, pw, ph), PANEL);
+        }
+        if standing && wants(WANT_CROP) {
             let small = shrink_box(src, &solid, cropped, key, (26.0 * s).round() as u32, h);
             push(small, SMALL_CROP);
         }
@@ -1247,10 +1314,54 @@ fn portraits(src: &Source) -> Vec<SkinFrame> {
     out
 }
 
-/// Every frame the skin adds to the atlas: the glyphs in every ink, the
-/// boxes' pieces and shadows at every bucket, the flat colours, the sheen
-/// and the grain, and the icons and portraits made from `sources`.
-pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
+/// The frames that change with the icon scale: the resource icons and the
+/// portraits made from `sources`, at the buckets `pictures` names. A source
+/// at a time on every core.
+pub fn pictures(sources: &[Source], pictures: Pictures) -> Vec<SkinFrame> {
+    let mut out = Vec::new();
+    for bi in pictures.buckets() {
+        let s = BUCKETS[bi];
+        for (ri, &k) in RESOURCE_ART.iter().enumerate() {
+            if let Some(src) = sources
+                .iter()
+                .find(|x| x.kind == k && x.look == Look::default())
+            {
+                let h = (ICON_H * s).round() as u32;
+                // Stone and gold are drawn: the mines' own art is a pale
+                // cloud and a dark rock at icon size.
+                if ri >= 2 {
+                    out.push(drawn_icon(
+                        ri,
+                        (ICON_ID + ri as KindId, bi as u8),
+                        h + h / 4,
+                        h,
+                    ));
+                    continue;
+                }
+                out.push(shrink(
+                    src,
+                    (ICON_ID + ri as KindId, bi as u8),
+                    h + h / 3,
+                    h,
+                ));
+            }
+        }
+    }
+    let made = crate::sheets::par_map(sources, |src| portraits(src, pictures));
+    out.extend(made.into_iter().flatten());
+    out
+}
+
+/// Whether a frame's kind is one of [`pictures`]': a resource icon or a
+/// portrait.
+pub fn is_picture(kind: KindId) -> bool {
+    (ICON_ID..ICON_ID + 4).contains(&kind) || (PORTRAIT_ID..PORTRAIT_ID + 1000).contains(&kind)
+}
+
+/// Every frame the skin adds to the atlas but the pictures ([`pictures`]):
+/// the glyphs in every ink, the boxes' pieces and shadows at every bucket,
+/// the flat colours, the sheen and the grain.
+pub fn frames() -> Vec<SkinFrame> {
     let mut out = Vec::new();
     // Glyphs.
     let decoder = png::Decoder::new(std::io::Cursor::new(FONT_PNG));
@@ -1294,40 +1405,7 @@ pub fn frames(sources: &[Source]) -> Vec<SkinFrame> {
         }
         let (whole, c) = shadow_whole(bi);
         out.extend(nine(&whole, SHADOW_ID + bi as KindId, c));
-        if bi >= ICON_BUCKETS {
-            continue;
-        }
-        for (ri, &k) in RESOURCE_ART.iter().enumerate() {
-            if let Some(src) = sources
-                .iter()
-                .find(|x| x.kind == k && x.look == Look::default())
-            {
-                let h = (ICON_H * s).round() as u32;
-                // Stone and gold are drawn: the mines' own art is a pale
-                // cloud and a dark rock at icon size.
-                if ri >= 2 {
-                    out.push(drawn_icon(
-                        ri,
-                        (ICON_ID + ri as KindId, bi as u8),
-                        h + h / 4,
-                        h,
-                    ));
-                    continue;
-                }
-                out.push(shrink(
-                    src,
-                    (ICON_ID + ri as KindId, bi as u8),
-                    h + h / 3,
-                    h,
-                ));
-            }
-        }
     }
-    // Portraits, a source at a time on every core: four pictures at each
-    // icon scale for a look that stands, the selection panel's alone for a
-    // site's stage.
-    let pictures = crate::sheets::par_map(sources, portraits);
-    out.extend(pictures.into_iter().flatten());
     // Flat colours.
     for (i, &c) in SOLIDS.iter().enumerate() {
         let mut fr = SkinFrame::new(SOLID_ID, i as u8, 0, 2, 2);
@@ -1676,6 +1754,7 @@ mod tests {
             anchor: (20, 50),
             rgba,
             mask: vec![0; (w * h) as usize],
+            wants: WANT_ALL,
         };
         let (x0, y0, x1, y1) = crop_box(&src).expect("a figure is cropped");
         assert!((9..=10).contains(&y0), "from the head: {y0}");
@@ -1704,9 +1783,10 @@ mod tests {
             anchor: (4, 8),
             rgba: vec![255; 8 * 8 * 4],
             mask: vec![0; 64],
+            wants: WANT_ALL,
         };
         let sources: Vec<Source> = RESOURCE_ART.iter().map(|&k| src(k)).collect();
-        let all = frames(&sources);
+        let all = pictures(&sources, Pictures::Every);
         for (bi, &s) in BUCKETS.iter().take(ICON_BUCKETS).enumerate() {
             for ri in [2usize, 3] {
                 let f = all

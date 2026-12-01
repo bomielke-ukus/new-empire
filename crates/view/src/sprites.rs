@@ -378,6 +378,60 @@ pub struct Atlas {
     /// The looks whose decay the view draws from the death's last frame
     /// ([`Atlas::decay_look`]), by the id they are filed under.
     synth_decay: std::collections::HashSet<KindId>,
+    /// What the UI skin's pictures were baked for; `None` without the skin.
+    skin: Option<SkinSpec>,
+    /// Where the colour frames start in the frame table, and where the
+    /// HUD's pictures do among them (the last ones, so that they are
+    /// replaced without moving anything else: [`Atlas::rebake_pictures`]).
+    colour_start: usize,
+    picture_start: usize,
+    /// How many times a picture was asked for at a size that was not baked
+    /// and another was drawn instead ([`Atlas::picture`]).
+    picture_misses: std::sync::atomic::AtomicU32,
+}
+
+/// What the HUD's pictures are baked for (`docs/look/ui.md`, "Pictures:
+/// size"): the device scale they are drawn at and whose command buttons
+/// they serve.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SkinSpec {
+    /// The sizes baked.
+    pub pictures: crate::skin::Pictures,
+    /// The architectures whose owner's command buttons and queue are drawn
+    /// (the local player's; a replay's viewer may be any side). Portraits
+    /// and chips are baked for every architecture the atlas holds.
+    pub buttons: Architectures,
+}
+
+impl SkinSpec {
+    /// Every size and every architecture's buttons: for tests and tools
+    /// drawing at several scales from one atlas.
+    pub const EVERYTHING: SkinSpec = SkinSpec {
+        pictures: crate::skin::Pictures::Every,
+        buttons: Architectures::ALL,
+    };
+
+    /// For a window drawing `device_scale` device px to a HUD px, with the
+    /// local player in an architecture of `buttons`.
+    pub fn at_scale(device_scale: f32, buttons: Architectures) -> SkinSpec {
+        SkinSpec {
+            pictures: crate::skin::Pictures::at_scale(device_scale),
+            buttons,
+        }
+    }
+}
+
+/// What [`Atlas::rebake_pictures`] did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rebaked {
+    /// The pictures were already as asked.
+    Unchanged,
+    /// Only the pictures changed; every other frame is where it was (the
+    /// scenery's sprites stay good), but the pages are to be uploaded again.
+    InPlace,
+    /// The pages were laid out afresh: upload them and make anything that
+    /// points into them again.
+    Moved,
 }
 
 /// How a corpse whose set has no decay frames is drawn at a moment of its
@@ -471,29 +525,7 @@ impl Atlas {
     /// without an age, so a Stone Age town is humble and grows up with its
     /// owner; a set named for the Tool Age would still win in that age.
     pub fn variant(&self, kind: KindId, age: u8, arch: u8) -> KindId {
-        let early = |a: u8| {
-            (age < EARLY_UNTIL)
-                .then(|| self.variants.get(&(kind, EARLY, a)).copied())
-                .flatten()
-        };
-        // The architecture's own look, of the latest age it has one for;
-        // without one, the first set's.
-        if arch > 0 {
-            if let Some(id) = (1..=age)
-                .rev()
-                .find_map(|a| self.variants.get(&(kind, a, arch)).copied())
-                .or_else(|| early(arch))
-                .or_else(|| self.variants.get(&(kind, 0, arch)).copied())
-            {
-                return id;
-            }
-        }
-        (1..=age)
-            .rev()
-            .find_map(|a| self.variants.get(&(kind, a, 0)).copied())
-            .or_else(|| early(0))
-            .or_else(|| self.stand_ins.get(&kind).copied())
-            .unwrap_or(kind)
+        pick_variant(&self.variants, &self.stand_ins, kind, age, arch)
     }
 
     /// The look a tree on tile `(x, y)` wears: one of [`Atlas`]'s tree
@@ -690,6 +722,16 @@ impl Atlas {
         sheets: &[crate::sheets::Sheet],
         max_side: u32,
         skin: bool,
+    ) -> Atlas {
+        Atlas::with_sheets_spec(sheets, max_side, skin.then_some(SkinSpec::EVERYTHING))
+    }
+
+    /// [`Atlas::with_sheets_skinned`] with the skin's pictures baked as
+    /// `skin` says: for the scale the window draws at, not for every one.
+    pub fn with_sheets_spec(
+        sheets: &[crate::sheets::Sheet],
+        max_side: u32,
+        skin: Option<SkinSpec>,
     ) -> Atlas {
         let max_side = max_side.clamp(MIN_SIDE, ATLAS_PAGE_HEIGHT);
         let mut canvases: Vec<Entry> = Vec::new();
@@ -993,9 +1035,9 @@ impl Atlas {
             canvases.push(still(UI_GLYPH_DARK + i as KindId, 0, glyph(ch, BLACK)));
             canvases.push(still(UI_GLYPH_GOLD + i as KindId, 0, glyph(ch, GOLD_LIGHT)));
         }
-        if skin {
-            push_skin(&mut colour);
-        }
+        let pictures = skin
+            .map(|spec| push_skin(&mut colour, &variants, &stand_ins, spec))
+            .unwrap_or_default();
         // With the new art, little is left on the indexed pages (the UI's
         // frames and projectiles: `docs/look/colour-sets.md`, "In the
         // atlas"), so they are sized as the colour pages are, not a full
@@ -1009,7 +1051,8 @@ impl Atlas {
             colour_size(&sizes, max_side, shelve).0
         };
         let mut atlas = pack(canvases, width, max_side);
-        pack_colour(&mut atlas, colour, max_side);
+        pack_colour(&mut atlas, colour, pictures, max_side);
+        atlas.skin = skin;
         // The tree's other looks count only beside a drawn tree.
         let mut trees: Vec<KindId> = (1..100)
             .map(|n| TREE_LOOK + n)
@@ -1052,6 +1095,7 @@ impl Atlas {
     pub fn hud_look(&self, kind: KindId, age: u8, arch: u8, state: u8) -> crate::skin::Look {
         use crate::skin::{Look, PANEL, PORTRAIT_ID};
         let slot = hud_slot(self.variant(kind, age, arch)).map_or(0, |(_, s)| s);
+        let probe = self.skin.map_or(0, |s| s.pictures.probe());
         [
             Look { slot, state },
             Look {
@@ -1062,10 +1106,215 @@ impl Atlas {
         ]
         .into_iter()
         .find(|l| {
-            self.frame_exact(PORTRAIT_ID + kind, l.facing(0), l.index(PANEL))
+            self.frame_exact(PORTRAIT_ID + kind, l.facing(probe), l.index(PANEL))
                 .is_some()
         })
         .unwrap_or_default()
+    }
+
+    /// What the skin's pictures were baked for; `None` without the skin.
+    pub fn skin_spec(&self) -> Option<SkinSpec> {
+        self.skin
+    }
+
+    /// How many times [`Atlas::picture`] drew a picture baked for another
+    /// size because the one asked for was not baked: nothing, while the
+    /// atlas is baked for the scale the HUD draws at.
+    pub fn picture_misses(&self) -> u32 {
+        self.picture_misses
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The HUD picture `pic` ([`crate::skin::PANEL`] and the rest) of
+    /// `look` filed under `kind` at icon bucket `bucket`
+    /// ([`crate::skin::Pictures::bucket_for`]). Where that size was not
+    /// baked (the window's scale has just changed and the atlas is to be
+    /// baked again: [`Atlas::rebake_pictures`]) the size that was, counted
+    /// in [`Atlas::picture_misses`], rather than none.
+    pub fn picture(
+        &self,
+        kind: KindId,
+        look: crate::skin::Look,
+        pic: u8,
+        bucket: u8,
+    ) -> Option<&Frame> {
+        self.frame_exact(kind, look.facing(bucket), look.index(pic))
+            .or_else(|| {
+                let have = self.skin?.pictures.probe();
+                if have == bucket {
+                    return None;
+                }
+                let f = self.frame_exact(kind, look.facing(have), look.index(pic))?;
+                self.picture_misses
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(f)
+            })
+    }
+
+    /// Bakes the skin's pictures again as `spec` says, as the window's UI
+    /// scale or display density has changed or the local player's
+    /// architecture has: the colour frames the pictures are made from are
+    /// read back from the colour pages, and the pictures laid after every
+    /// other frame, which stay where they are (the pages are grown or
+    /// shortened if they must be, and where that cannot be done, laid
+    /// afresh: [`Rebaked::Moved`]). `max_side` is the atlas's page limit.
+    /// The pages are to be uploaded again unless [`Rebaked::Unchanged`].
+    pub fn rebake_pictures(&mut self, spec: SkinSpec, max_side: u32) -> Rebaked {
+        if self.skin.is_none_or(|have| have == spec) {
+            return Rebaked::Unchanged;
+        }
+        let max_side = max_side.clamp(MIN_SIDE, ATLAS_PAGE_HEIGHT);
+        let in_shadows: std::collections::HashSet<usize> = self.shadows.values().copied().collect();
+        let cands: Vec<_> = (self.colour_start..self.picture_start)
+            .filter(|n| !in_shadows.contains(n))
+            .map(|n| {
+                let f = &self.frames[n];
+                (n, f.kind, f.facing, f.anim, f.index)
+            })
+            .collect();
+        let sources: Vec<crate::skin::Source> =
+            chosen_sources(cands, &self.variants, &self.stand_ins, spec.buttons)
+                .into_iter()
+                .map(|(n, kind, look, wants)| {
+                    let f = self.frames[n];
+                    let (w, h) = (f.w as usize, f.h as usize);
+                    let (mut rgba, mut mask) = (Vec::with_capacity(w * h * 4), Vec::with_capacity(w * h));
+                    for y in 0..h {
+                        let at = self.colour_index(f.page, f.x as u32, (f.y as usize + y) as u32);
+                        rgba.extend_from_slice(&self.colour[at * 4..(at + w) * 4]);
+                        mask.extend_from_slice(&self.mask[at..at + w]);
+                    }
+                    crate::skin::Source {
+                        kind,
+                        look,
+                        w: w as u32,
+                        h: h as u32,
+                        anchor: (f.anchor_x, f.anchor_y),
+                        rgba,
+                        mask,
+                        wants,
+                    }
+                })
+                .collect();
+        let mut pictures: Vec<ColourEntry> = crate::skin::pictures(&sources, spec.pictures)
+            .into_iter()
+            .map(skin_entry)
+            .collect();
+        drop(sources);
+        pictures.sort_by_key(|e| std::cmp::Reverse(e.canvas.h));
+        // The old pictures go: cleared from the pages, out of the tables.
+        let (width, pages) = (self.colour_width, self.colour_pages);
+        for n in self.picture_start..self.frames.len() {
+            let f = self.frames[n];
+            for y in 0..f.h as usize {
+                let at = self.colour_index(f.page, f.x as u32, (f.y as usize + y) as u32);
+                self.colour[at * 4..(at + f.w as usize) * 4].fill(0);
+                self.mask[at..at + f.w as usize].fill(0);
+            }
+        }
+        self.frames.truncate(self.picture_start);
+        let start = self.picture_start;
+        self.lookup.retain(|_, n| *n < start);
+        // Laid after the others, which the packer puts where they were.
+        let fixed: Vec<(u32, u32)> = self.frames[self.colour_start..start]
+            .iter()
+            .map(|f| (f.w as u32, f.h as u32))
+            .collect();
+        let sizes: Vec<(u32, u32)> = fixed
+            .iter()
+            .copied()
+            .chain(pictures.iter().map(|e| (e.canvas.w, e.canvas.h)))
+            .collect();
+        let single = pages == 1;
+        let limit = if single { max_side } else { self.colour_height };
+        let (spots, needed, used) = skyline(&mut sizes.iter().copied(), width, limit);
+        if needed <= pages && (!single || used <= max_side) {
+            let height = if single {
+                used.div_ceil(64).max(1) * 64
+            } else {
+                self.colour_height
+            };
+            self.colour.resize((width * height * pages * 4) as usize, 0);
+            self.mask.resize((width * height * pages) as usize, 0);
+            self.colour_height = height;
+            for (e, &(pg, px, py)) in pictures.into_iter().zip(&spots[fixed.len()..]) {
+                self.put_colour(e, pg, px, py);
+            }
+            self.skin = Some(spec);
+            return Rebaked::InPlace;
+        }
+        // They do not fit where the pages are: everything laid afresh.
+        let shadow_of: std::collections::HashSet<usize> = in_shadows;
+        let mut entries = Vec::with_capacity(fixed.len());
+        for n in self.colour_start..start {
+            let f = self.frames[n];
+            let (w, h) = (f.w as usize, f.h as usize);
+            let (mut rgba, mut mask) = (Vec::with_capacity(w * h * 4), Vec::with_capacity(w * h));
+            for y in 0..h {
+                let at = self.colour_index(f.page, f.x as u32, (f.y as usize + y) as u32);
+                rgba.extend_from_slice(&self.colour[at * 4..(at + w) * 4]);
+                mask.extend_from_slice(&self.mask[at..at + w]);
+            }
+            entries.push(ColourEntry {
+                kind: f.kind,
+                facing: f.facing,
+                anim: f.anim,
+                index: f.index,
+                scale: f.scale,
+                canvas: ColourCanvas {
+                    w: w as u32,
+                    h: h as u32,
+                    anchor: (f.anchor_x, f.anchor_y),
+                    rgba,
+                    mask,
+                },
+                shadow: shadow_of.contains(&n),
+            });
+        }
+        self.frames.truncate(self.colour_start);
+        let colour_start = self.colour_start;
+        self.lookup.retain(|_, n| *n < colour_start);
+        self.shadows.clear();
+        self.colour = Vec::new();
+        self.mask = Vec::new();
+        pack_colour(self, entries, pictures, max_side);
+        self.skin = Some(spec);
+        Rebaked::Moved
+    }
+
+    /// The offset of a pixel of a colour page in [`Atlas::colour`] (and
+    /// [`Atlas::mask`]).
+    fn colour_index(&self, page: u8, x: u32, y: u32) -> usize {
+        let pg = (page & !COLOUR_PAGE) as usize;
+        (pg * self.colour_height as usize + y as usize) * self.colour_width as usize + x as usize
+    }
+
+    /// Writes a picture into the pages where the packer put it and files it.
+    fn put_colour(&mut self, e: ColourEntry, pg: u32, px: u32, py: u32) {
+        let c = e.canvas;
+        self.frames.push(Frame {
+            kind: e.kind,
+            facing: e.facing,
+            anim: e.anim,
+            index: e.index,
+            scale: e.scale,
+            page: COLOUR_PAGE | pg as u8,
+            x: px as u16,
+            y: py as u16,
+            w: c.w as u16,
+            h: c.h as u16,
+            anchor_x: c.anchor.0,
+            anchor_y: c.anchor.1,
+        });
+        self.lookup
+            .insert((e.kind, e.facing, e.anim, e.index), self.frames.len() - 1);
+        let n = c.w as usize;
+        for row in 0..c.h {
+            let src = (row * c.w) as usize;
+            let dst = self.colour_index(COLOUR_PAGE | pg as u8, px, py + row);
+            self.colour[dst * 4..(dst + n) * 4].copy_from_slice(&c.rgba[src * 4..(src + n) * 4]);
+            self.mask[dst..dst + n].copy_from_slice(&c.mask[src..src + n]);
+        }
     }
 
     /// Whether the new look's UI skin is on the colour pages
@@ -1603,6 +1852,10 @@ fn pack(mut canvases: Vec<Entry>, width: u32, page_height: u32) -> Atlas {
         trees: vec![kinds::TREE],
         attach: HashMap::new(),
         synth_decay: Default::default(),
+        skin: None,
+        colour_start: 0,
+        picture_start: 0,
+        picture_misses: Default::default(),
     }
 }
 
@@ -1738,30 +1991,103 @@ fn hud_slot(id: KindId) -> Option<(KindId, u8)> {
     }
 }
 
+/// The colour frame a skin frame is packed as.
+fn skin_entry(f: crate::skin::SkinFrame) -> ColourEntry {
+    ColourEntry {
+        kind: f.kind,
+        facing: f.facing,
+        anim: Anim::Idle,
+        index: f.index,
+        scale: 1,
+        canvas: ColourCanvas {
+            w: f.w,
+            h: f.h,
+            anchor: (0, 0),
+            rgba: f.rgba,
+            mask: f.mask,
+        },
+        shadow: false,
+    }
+}
+
 /// Adds the UI skin's frames (`crate::skin::frames`) to the colour frames
-/// to be packed, its icons and portraits made from the colour frames
-/// already there: each look's still idle frame, a unit's facing the
-/// camera, and a building's construction stages. One source for each kind of
-/// each look the atlas holds (`docs/look/ui.md`, "Pictures").
-fn push_skin(colour: &mut Vec<ColourEntry>) {
-    use crate::skin::{Look, STATE_STAGE};
+/// to be packed, and returns its pictures ([`crate::skin::pictures`]) apart,
+/// to be packed after them: the icons and portraits made from the colour
+/// frames already there (`chosen_sources`).
+fn push_skin(
+    colour: &mut Vec<ColourEntry>,
+    variants: &HashMap<(KindId, u8, u8), KindId>,
+    stand_ins: &HashMap<KindId, KindId>,
+    spec: SkinSpec,
+) -> Vec<ColourEntry> {
+    let cands = colour
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.shadow)
+        .map(|(n, e)| (n, e.kind, e.facing, e.anim, e.index))
+        .collect::<Vec<_>>();
+    let sources: Vec<crate::skin::Source> = chosen_sources(cands, variants, stand_ins, spec.buttons)
+        .into_iter()
+        .map(|(n, kind, look, wants)| {
+            let e = &colour[n];
+            crate::skin::Source {
+                kind,
+                look,
+                w: e.canvas.w,
+                h: e.canvas.h,
+                anchor: e.canvas.anchor,
+                rgba: e.canvas.rgba.clone(),
+                mask: e.canvas.mask.clone(),
+                wants,
+            }
+        })
+        .collect();
+    colour.extend(crate::skin::frames().into_iter().map(skin_entry));
+    crate::skin::pictures(&sources, spec.pictures)
+        .into_iter()
+        .map(skin_entry)
+        .collect()
+}
+
+/// Which colour frames the HUD's pictures are made from, and which pictures
+/// of each are made (`docs/look/ui.md`, "Pictures: size"): from `frames`,
+/// `(handle, kind, facing, anim, index)`, the entry for each (kind, look)
+/// worth a picture: each look's still idle frame, a unit's facing the
+/// camera, and a building's construction stages. Returns
+/// `(handle, kind, look, wants)`.
+///
+/// What is worth one is what the HUD can ask for: the selection panel's
+/// portrait and the chips' picture of every look an owner of any
+/// architecture in any age can be drawn in (`pick_variant`, as
+/// [`Atlas::hud_look`] asks); the command buttons' and the queue's of the
+/// looks the local player's architectures (`buttons`) have; a construction
+/// stage's portrait, of a building, and no other picture of a stage.
+fn chosen_sources(
+    frames: Vec<(usize, KindId, u8, Anim, u8)>,
+    variants: &HashMap<(KindId, u8, u8), KindId>,
+    stand_ins: &HashMap<KindId, KindId>,
+    buttons: Architectures,
+) -> Vec<(usize, KindId, crate::skin::Look, u8)> {
+    use crate::skin::{
+        Look, STATE_STAGE, STATE_STANDING, WANT_BIG, WANT_CROP, WANT_PANEL, WANT_QUEUE,
+    };
     let wanted = crate::skin::source_kinds();
     // The entry each (kind, look) is pictured from: the idle frame facing
     // the viewer (first of 0, 7, 1, else any); a stage or rubble's own.
     let mut chosen: std::collections::BTreeMap<(KindId, Look), (u8, usize)> = Default::default();
-    for (n, e) in colour.iter().enumerate() {
-        if e.shadow || e.index > 2 {
+    for (n, kind, facing, anim, index) in frames {
+        if index > 2 {
             continue;
         }
-        let Some((kind, slot)) = hud_slot(e.kind).filter(|(k, _)| wanted.contains(k)) else {
+        let Some((kind, slot)) = hud_slot(kind).filter(|(k, _)| wanted.contains(k)) else {
             continue;
         };
-        let (state, rank) = match (e.anim, e.index) {
+        let (state, rank) = match (anim, index) {
             (Anim::Idle, 0) => (
-                crate::skin::STATE_STANDING,
-                [0, 7, 1].iter().position(|&f| f == e.facing).unwrap_or(3) as u8,
+                STATE_STANDING,
+                [0, 7, 1].iter().position(|&f| f == facing).unwrap_or(3) as u8,
             ),
-            (Anim::Construction, i) => (STATE_STAGE + i, e.facing),
+            (Anim::Construction, i) => (STATE_STAGE + i, facing),
             _ => continue,
         };
         let key = (kind, Look { slot, state });
@@ -1772,49 +2098,80 @@ fn push_skin(colour: &mut Vec<ColourEntry>) {
             }
         }
     }
-    let sources: Vec<crate::skin::Source> = chosen
-        .into_iter()
-        .map(|((kind, look), (_, n))| {
-            let e = &colour[n];
-            crate::skin::Source {
-                kind,
-                look,
-                w: e.canvas.w,
-                h: e.canvas.h,
-                anchor: e.canvas.anchor,
-                rgba: e.canvas.rgba.clone(),
-                mask: e.canvas.mask.clone(),
+    let mut made: std::collections::BTreeMap<(KindId, Look), (usize, u8)> = Default::default();
+    let mut want = |kind: KindId, look: Look, wants: u8| {
+        // A look with no art of its own is pictured as the kind's first
+        // ([`Atlas::hud_look`]).
+        let look = [look, Look::default()]
+            .into_iter()
+            .find(|l| chosen.contains_key(&(kind, *l)));
+        if let Some(l) = look {
+            made.entry((kind, l)).or_insert((chosen[&(kind, l)].1, 0)).1 |= wants;
+        }
+    };
+    for &kind in &wanted {
+        let info = kinds::info(kind);
+        let resource = crate::skin::RESOURCE_ART.contains(&kind);
+        let button = info.buildable || info.trained_at.is_some();
+        let site = info.buildable && !info.mobile;
+        for arch in 0..4u8 {
+            for age in 0..4u8 {
+                let id = pick_variant(variants, stand_ins, kind, age, arch);
+                let slot = hud_slot(id).map_or(0, |(_, s)| s);
+                let mut wants = WANT_PANEL;
+                if !resource {
+                    wants |= WANT_CROP;
+                }
+                if button && buttons.contains(arch) {
+                    wants |= WANT_BIG | WANT_CROP;
+                    if info.mobile {
+                        wants |= WANT_QUEUE;
+                    }
+                }
+                want(kind, Look { slot, state: STATE_STANDING }, wants);
+                if site {
+                    for stage in 0..3 {
+                        let look = Look {
+                            slot,
+                            state: STATE_STAGE + stage,
+                        };
+                        if chosen.contains_key(&(kind, look)) {
+                            want(kind, look, WANT_PANEL);
+                        }
+                    }
+                }
             }
-        })
-        .collect();
-    for f in crate::skin::frames(&sources) {
-        colour.push(ColourEntry {
-            kind: f.kind,
-            facing: f.facing,
-            anim: Anim::Idle,
-            index: f.index,
-            scale: 1,
-            canvas: ColourCanvas {
-                w: f.w,
-                h: f.h,
-                anchor: (0, 0),
-                rgba: f.rgba,
-                mask: f.mask,
-            },
-            shadow: false,
-        });
+        }
     }
+    made.into_iter()
+        .map(|((kind, look), (n, wants))| (n, kind, look, wants))
+        .collect()
 }
 
-/// Shelf-packs colour frames, tallest first, onto colour pages sized by
+/// Skyline-packs colour frames, tallest first, onto colour pages sized by
 /// [`colour_size`] (not by the indexed pages), and adds them to its frame
 /// table with [`COLOUR_PAGE`] set. `max_side` is the most a page may
 /// measure either way. The indexed pages are not touched.
-fn pack_colour(atlas: &mut Atlas, mut entries: Vec<ColourEntry>, max_side: u32) {
-    if entries.is_empty() {
+///
+/// The `pictures` (the HUD's, which change with the UI scale) are laid
+/// after `fixed`, so that `fixed` goes where it would go without them and a
+/// later [`Atlas::rebake_pictures`] can replace them and nothing else; they
+/// are the last frames in the table.
+fn pack_colour(
+    atlas: &mut Atlas,
+    mut fixed: Vec<ColourEntry>,
+    mut pictures: Vec<ColourEntry>,
+    max_side: u32,
+) {
+    atlas.colour_start = atlas.frames.len();
+    atlas.picture_start = atlas.frames.len();
+    if fixed.is_empty() && pictures.is_empty() {
         return;
     }
-    entries.sort_by_key(|e| std::cmp::Reverse(e.canvas.h));
+    fixed.sort_by_key(|e| std::cmp::Reverse(e.canvas.h));
+    pictures.sort_by_key(|e| std::cmp::Reverse(e.canvas.h));
+    let first_picture = fixed.len();
+    let entries: Vec<ColourEntry> = fixed.into_iter().chain(pictures).collect();
     let sizes: Vec<(u32, u32)> = entries.iter().map(|e| (e.canvas.w, e.canvas.h)).collect();
     let (width, height, pages) = colour_size(&sizes, max_side, skyline);
     let (spots, _, _) = skyline(&mut sizes.into_iter(), width, height);
@@ -1824,7 +2181,10 @@ fn pack_colour(atlas: &mut Atlas, mut entries: Vec<ColourEntry>, max_side: u32) 
     );
     let mut rgba = vec![0u8; (width * height * pages * 4) as usize];
     let mut mask = vec![0u8; (width * height * pages) as usize];
-    for (e, (pg, px, py)) in entries.into_iter().zip(spots) {
+    for (n, (e, (pg, px, py))) in entries.into_iter().zip(spots).enumerate() {
+        if n == first_picture {
+            atlas.picture_start = atlas.frames.len();
+        }
         let c = e.canvas;
         atlas.frames.push(Frame {
             kind: e.kind,
@@ -2500,6 +2860,40 @@ fn facing_dir(facing: u8) -> (f32, f32) {
         _ => (1.0, -1.0),
     };
     iso::direction(wx, wy)
+}
+
+/// [`Atlas::variant`] over the tables it reads, which the HUD's pictures
+/// ([`push_skin`]) need before the atlas exists.
+fn pick_variant(
+    variants: &HashMap<(KindId, u8, u8), KindId>,
+    stand_ins: &HashMap<KindId, KindId>,
+    kind: KindId,
+    age: u8,
+    arch: u8,
+) -> KindId {
+    let early = |a: u8| {
+        (age < EARLY_UNTIL)
+            .then(|| variants.get(&(kind, EARLY, a)).copied())
+            .flatten()
+    };
+    // The architecture's own look, of the latest age it has one for;
+    // without one, the first set's.
+    if arch > 0 {
+        if let Some(id) = (1..=age)
+            .rev()
+            .find_map(|a| variants.get(&(kind, a, arch)).copied())
+            .or_else(|| early(arch))
+            .or_else(|| variants.get(&(kind, 0, arch)).copied())
+        {
+            return id;
+        }
+    }
+    (1..=age)
+        .rev()
+        .find_map(|a| variants.get(&(kind, a, 0)).copied())
+        .or_else(|| early(0))
+        .or_else(|| stand_ins.get(&kind).copied())
+        .unwrap_or(kind)
 }
 
 /// The id age-styled frames of `kind` are filed under.
