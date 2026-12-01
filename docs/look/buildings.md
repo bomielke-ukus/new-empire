@@ -113,15 +113,16 @@ roof room on top, and the court has a higher wall, a gate of two mud piers
 under a palm-log lintel hung with the owner's cloth, and a taller mast.
 
 
-What they cost (`atlas_memory`, sprite textures in MiB, before and after
-the 26 early sets): Greeks only 130.5 to 143.0, Greeks against Egyptians
-175.5 to 198.0, Egyptians against Shang 175.5 to 195.5, the title 138.0 to
-153.0, all four 250.5 to 293.0. They are loaded by the same per-match rule
+What they cost (`atlas_memory`, sprite textures in MiB, before the early
+sets, with the first 26, with all 38): Greeks only 130.5, 143.0, 145.5;
+Greeks against Egyptians 175.5, 198.0, 205.5; Egyptians against Shang
+175.5, 195.5, 203.0; the title 138.0, 153.0, 155.5; all four 250.5, 293.0,
+305.5. They are loaded by the same per-match rule
 as the rest (`Architectures::keeps` by the name's architecture), so a match
 holds only its architectures' early sets. A match holds both tiers of
 every kind, though only one is drawn per side at a time; loading the late
 tier only once a side reaches the Bronze Age (and dropping the early one
-once every side has) would win the 20 MiB back, but needs the app to
+once every side has) would win the 20 to 30 MiB back, but needs the app to
 reload the atlas mid-match (`App::ensure_world_art` does so for units
 today). Not done.
 
