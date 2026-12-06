@@ -311,7 +311,7 @@ pub const SPRITE_STAND: f32 = 0.45;
 /// foot's haze: from its foot, where all of it stands in the haze the
 /// ground there is in, the haze thins to only the ground behind its pixel
 /// by this height ([`SpriteFog::veil`]).
-pub const SPRITE_RISE: f32 = 64.0;
+pub const SPRITE_RISE: f32 = 96.0;
 /// The darkest a pixel can be and still be a shadow on the ground when it
 /// is translucent ([`is_shadow`]), in bytes out of 255 (exclusive).
 pub const SHADOW_BLACK: u8 = 16;
@@ -707,8 +707,8 @@ mod tests {
             stand: 51,
             haze: [60, 60, 70],
         };
-        let column: Vec<f32> = (0..=64).map(|h| hazed.veil(1.0, h as f32)).collect();
-        assert!(column[0] < 0.31 && column[64] > 0.99, "{column:?}");
+        let column: Vec<f32> = (0..=96).map(|h| hazed.veil(1.0, h as f32)).collect();
+        assert!(column[0] < 0.31 && column[96] > 0.99, "{column:?}");
         for w in column.windows(2) {
             assert!(w[1] >= w[0] && w[1] - w[0] < 0.03, "smooth: {w:?}");
         }
@@ -721,6 +721,66 @@ mod tests {
         assert!(back.haze.iter().all(|&c| c > 0));
     }
 
+    /// Trees side by side across the haze's edge fade as one: at any pixel
+    /// two neighbours' veils differ by little, where flat per-foot veils
+    /// stepped from the floor to all of it from one to the next.
+    #[test]
+    fn neighbouring_sprites_fade_alike() {
+        use crate::fog::FogLights;
+        let art = committed_art();
+        let n = &art.noise;
+        // A fog edge running across the map: seen from x + y = 9 on.
+        let mut fog = sim::Fog::new(20, 20);
+        for y in 0..20 {
+            for x in 0..20 {
+                if x + y >= 14 {
+                    fog.see(x, y);
+                }
+            }
+        }
+        let lights = FogLights::from_fog(&fog);
+        let tree = |tx: f32, ty: f32| {
+            let (fx, fy) = crate::iso::project(tx, ty, 0.0);
+            (fx - 24.0, fy - 112.0, 48.0, 112.0)
+        };
+        let mut worst = 0.0f32;
+        let mut stepped = 0.0f32;
+        for k in 0..40 {
+            // A tree and its neighbour a step further along the map's diagonal
+            // or across it.
+            let t = 3.0 + k as f32 * 0.25;
+            for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (0.7, 0.7)] {
+                let (a, b) = (tree(8.0, t), tree(8.0 + dx, t + dy));
+                let (fa, fb) = (
+                    sprite_fog(n, Some(&lights), a, None, 1.0),
+                    sprite_fog(n, Some(&lights), b, None, 1.0),
+                );
+                // Every window point both boxes cover.
+                let (x0, x1) = (a.0.max(b.0), (a.0 + a.2).min(b.0 + b.2));
+                let (y0, y1) = (a.1.max(b.1), (a.1 + a.3).min(b.1 + b.3));
+                let mut sy = y0;
+                while sy < y1 {
+                    let mut sx = x0;
+                    while sx < x1 {
+                        let ground = ground_known(n, &lights, sx, sy);
+                        let va = fa.veil(ground, a.1 + a.3 - sy);
+                        let vb = fb.veil(ground, b.1 + b.3 - sy);
+                        worst = worst.max((va - vb).abs());
+                        // As one number to a sprite from its foot, as it was.
+                        let (fa, fb) = (f32::from(fa.stand) / 255.0, f32::from(fb.stand) / 255.0);
+                        stepped =
+                            stepped.max((fa.max(SPRITE_VEIL_MIN) - fb.max(SPRITE_VEIL_MIN)).abs());
+                        sx += 3.0;
+                    }
+                    sy += 3.0;
+                }
+            }
+        }
+        eprintln!("neighbours differ by {worst} at most; flat feet by {stepped}");
+        assert!(worst < 0.2, "{worst}");
+        assert!(worst < stepped, "{worst} vs {stepped}");
+    }
+
     /// An effect on a building takes the fog at its building's foot, not at
     /// its own box's: smoke high over a hazed corner is not dimmed by it.
     #[test]
@@ -731,7 +791,7 @@ mod tests {
         let mut fog = sim::Fog::new(12, 12);
         for y in 0..12 {
             for x in 0..12 {
-                if x + y >= 8 {
+                if x + y >= 14 {
                     fog.see(x, y);
                 }
             }
@@ -739,7 +799,7 @@ mod tests {
         fog.clear_visible();
         for y in 0..12 {
             for x in 0..12 {
-                if x + y >= 12 {
+                if x + y >= 16 {
                     fog.see(x, y);
                 }
             }

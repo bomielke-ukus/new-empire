@@ -8,7 +8,6 @@
 use crate::score::{Bed, Layer};
 use crate::{Clip, Cue, Library, Task};
 use sim::{Age, Class};
-use std::sync::Arc;
 
 /// Samples per second: plenty for foley, small in memory.
 pub const RATE: u32 = 22_050;
@@ -321,10 +320,7 @@ impl Synth {
         if let Some(last) = samples.last_mut() {
             *last = 0.0;
         }
-        Clip {
-            rate: RATE,
-            samples: Arc::from(samples),
-        }
+        Clip::mono(RATE, samples)
     }
 }
 
@@ -761,10 +757,7 @@ impl Loop {
             .fold(0.0_f32, |m, s| m.max(s.abs()))
             .max(1e-6);
         let k = peak / top;
-        Clip {
-            rate: RATE,
-            samples: Arc::from(self.out.iter().map(|s| s * k).collect::<Vec<_>>()),
-        }
+        Clip::mono(RATE, self.out.iter().map(|s| s * k).collect())
     }
 }
 

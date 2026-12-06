@@ -121,8 +121,10 @@ def surf(v, r):
             foam = kit.lp(kit.grains(m, r, 3000 * fizz + 1, 0.002, (1500, 6000)), 5000, 2)
             x = norm(lowpart) * 0.6 + norm(crash) * 0.8 + norm(foam) * 0.18
             wave[:, c] = x * (1 + (p if c else -p) * 0.5)
-        out = kit.place(out, wave, at, 1.0)
-        at += dur * r.uniform(0.85, 1.05)
+        # Each wave swells in from nothing and its foam dies away, overlapping
+        # the next: no wave starts or stops at an edge.
+        out = kit.place(out, kit.fade(wave, 0.5, 2.5), at, 1.0)
+        at += dur * r.uniform(0.7, 0.85)
     del t
     return finish(out, -24.0)
 

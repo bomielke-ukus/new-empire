@@ -213,20 +213,20 @@ def arrow_hit(v, r):
 
 
 SOUNDS = {
-    "hit-unit": entry(hit_unit, 4, "World", -20.0),
-    "hit-building": entry(hit_building, 3, "World", -20.0),
-    "impact": entry(impact, 3, "World", -17.0),
-    "death-villager": entry(death_villager, 3, "World", -20.0),
-    "death-infantry": entry(death_infantry, 3, "World", -20.0),
-    "death-ranged": entry(death_ranged, 3, "World", -20.0),
-    "death-cavalry": entry(death_cavalry, 3, "World", -19.0),
-    "death-siege": entry(death_siege, 2, "World", -19.0),
-    "death-ship": entry(death_ship, 2, "World", -19.0),
-    "death-building": entry(collapse, 2, "World", -17.0),
+    "hit-unit": entry(hit_unit, 4, "World", -22.5),
+    "hit-building": entry(hit_building, 3, "World", -21.5),
+    "impact": entry(impact, 3, "World", -20.5),
+    "death-villager": entry(death_villager, 3, "World", -21.5),
+    "death-infantry": entry(death_infantry, 3, "World", -21.5),
+    "death-ranged": entry(death_ranged, 3, "World", -21.5),
+    "death-cavalry": entry(death_cavalry, 3, "World", -20.5),
+    "death-siege": entry(death_siege, 2, "World", -20.5),
+    "death-ship": entry(death_ship, 2, "World", -20.5),
+    "death-building": entry(collapse, 2, "World", -19.5),
 }
 
 EXTRAS = {
-    "extra-loose": entry(loose, 3, "World", -22.0, note="no cue: the sim has no loose event"),
-    "extra-arrow-hit": entry(arrow_hit, 3, "World", -21.0,
+    "extra-loose": entry(loose, 3, "World", -23.5, note="no cue: the sim has no loose event"),
+    "extra-arrow-hit": entry(arrow_hit, 3, "World", -22.5,
                              note="no cue: a Hit does not say an arrow landed it"),
 }

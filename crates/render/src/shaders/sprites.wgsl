@@ -95,7 +95,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
 // `SHADOW_BLACK`, and the ground's `FEATHER`, `KNOWN_RAMP`.
 const SPRITE_VEIL_MIN: f32 = 0.3;
 const SPRITE_STAND: f32 = 0.45;
-const SPRITE_RISE: f32 = 64.0;
+const SPRITE_RISE: f32 = 96.0;
 const SHADOW_BLACK: f32 = 16.0;
 const FEATHER: f32 = 0.4;
 const FEATHER_SCALE_A: f32 = 2.5;

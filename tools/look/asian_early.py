@@ -20,6 +20,7 @@ import bmesh  # noqa: F401
 import lib
 from lib import BLUE, blob, box, cyl, empty, mat, sphere
 import greek as g
+import stages_fix
 import asian as a
 import early
 from greek import basket, cloth, clumps, noisy, rod, sack_pile, tint
@@ -478,6 +479,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     posts; a hay shed, a bamboo-fenced paddock with a horse in the owner's
     blanket, a log trough, millet straw."""
     r = empty("as_early_stable", loc, rot_z, parent)
+    # the stages' blocks and rubble in its daub, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, DAUB_A, THATCH_A)
     pad(r, 2, (0.6, 0.47, 0.32))
     z = 0.03
     x0, x1, y0, y1 = -0.95, 0.45, 0.42, 0.92

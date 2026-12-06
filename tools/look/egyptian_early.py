@@ -22,6 +22,7 @@ import bmesh  # noqa: F401
 import lib
 from lib import RED, blob, box, cyl, empty, mat, mesh, sphere
 import greek as _greek
+import stages_fix
 import egyptian as eg
 import early
 from egyptian import (M, basket, brickmat, flagpole, hay, jar, lathe, logs, mat_reed, mottle, oven, pad, palm,
@@ -458,6 +459,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     of palm rails with a horse in the owner's blanket, a mud trough, hay,
     a palm."""
     r = empty("eg_early_stable", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD, REED)
     pad(r, 2, 2, "earth")
     x0, x1, y0, y1 = -0.95, 0.6, 0.4, 0.95
     zt = block(r, x0, x1, y0, y1, 0.9)

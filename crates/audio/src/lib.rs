@@ -14,10 +14,12 @@
 //!
 //! Every cue has a placeholder clip, synthesised in [`placeholder`], the
 //! way the placeholder sprites stand in for art until the real sets land.
-//! A real recording under `assets/sounds/<cue>/` replaces it by name.
+//! A recording listed in `assets/sounds/sounds.ron` replaces it by name,
+//! cue by cue ([`recordings`]).
 
 pub mod events;
 pub mod placeholder;
+pub mod recordings;
 pub mod score;
 
 use sim::{Age, Class};
@@ -27,7 +29,7 @@ pub use score::{Ambience, Bed, Fade, Ground, Layer, Score};
 pub use sim::Task;
 
 /// The four buses (`docs/04` §8), each with its own volume.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
 pub enum Bus {
     /// Clicks, the invalid buzz, the bell, the fanfares.
     Ui,
@@ -106,13 +108,14 @@ pub enum Cue {
     Poor,
 }
 
-/// The classes a unit that answers can be.
-const VOICED: [Class; 5] = [
+/// The classes a unit that answers can be: a ship's crew too.
+const VOICED: [Class; 6] = [
     Class::Villager,
     Class::Infantry,
     Class::Ranged,
     Class::Cavalry,
     Class::Siege,
+    Class::Ship,
 ];
 
 /// The tasks a villager swings at.
@@ -256,16 +259,35 @@ fn task_name(t: Task) -> &'static str {
     }
 }
 
-/// A mono clip.
+/// A clip: mono, or stereo with a right channel beside it. A one-shot is
+/// mono and the mixer places it; a loop of music or ambience may be
+/// stereo.
 #[derive(Clone, Debug)]
 pub struct Clip {
     /// Samples per second.
     pub rate: u32,
-    /// The samples, in -1..=1.
+    /// The samples, in -1..=1: the left channel of a stereo clip.
     pub samples: Arc<[f32]>,
+    /// The right channel, as long as the left, for a stereo clip.
+    pub right: Option<Arc<[f32]>>,
 }
 
 impl Clip {
+    /// A mono clip.
+    pub fn mono(rate: u32, samples: Vec<f32>) -> Clip {
+        Clip {
+            rate,
+            samples: Arc::from(samples),
+            right: None,
+        }
+    }
+
+    /// The sample pairs to play, left and right: a mono clip's on both.
+    pub fn frames(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        let right = self.right.as_deref().unwrap_or(&self.samples);
+        self.samples.iter().copied().zip(right.iter().copied())
+    }
+
     /// How long it plays at pitch 1.
     pub fn duration_ms(&self) -> u64 {
         (self.samples.len() as u64 * 1000) / self.rate.max(1) as u64
@@ -278,6 +300,9 @@ impl Clip {
 pub struct Library {
     clips: Vec<(Cue, Vec<Clip>)>,
     layers: Vec<(Layer, Clip)>,
+    /// Per cue, how much quieter a play may be at random, 0 to 1: a
+    /// recording's takes vary in level as well as pitch.
+    jitter: Vec<(Cue, f32)>,
 }
 
 impl Library {
@@ -316,6 +341,23 @@ impl Library {
             .into_iter()
             .filter(|c| self.variants(*c) == 0)
             .collect()
+    }
+
+    /// Lets a cue's plays come out up to `fraction` quieter at random
+    /// ([`GAIN_JITTER`] for a recording); none by default.
+    pub fn set_gain_jitter(&mut self, cue: Cue, fraction: f32) {
+        self.jitter.retain(|(c, _)| *c != cue);
+        if fraction > 0.0 {
+            self.jitter.push((cue, fraction.min(1.0)));
+        }
+    }
+
+    /// How much quieter a cue's play may come out at random.
+    pub fn gain_jitter(&self, cue: Cue) -> f32 {
+        self.jitter
+            .iter()
+            .find(|(c, _)| *c == cue)
+            .map_or(0.0, |(_, j)| *j)
     }
 
     /// Sets a layer's loop.
@@ -383,6 +425,9 @@ pub struct Play {
 pub const MAX_VOICES: usize = 4;
 /// The pitch varies by up to this fraction each way (`TA-AUDIO-01`).
 pub const PITCH_VARIATION: f32 = 0.05;
+/// A recording's plays vary in level by up to this fraction, downward, so
+/// the loudest is the one it was mastered to.
+pub const GAIN_JITTER: f32 = 0.03;
 /// A world sound off the screen is attenuated to no lower than this: the
 /// economy is heard running, not silenced (`docs/03` §6.1).
 pub const OFFSCREEN_FLOOR: f32 = 0.2;
@@ -465,7 +510,11 @@ impl Mixer {
             return None;
         }
         let variant = self.pick(cue, n);
-        let (gain, pan) = at.map_or((1.0, 0.0), |p| self.place(p));
+        let (mut gain, pan) = at.map_or((1.0, 0.0), |p| self.place(p));
+        let jitter = self.library.gain_jitter(cue);
+        if jitter > 0.0 {
+            gain *= 1.0 - jitter * self.unit();
+        }
         let rate = if cue.varies() {
             1.0 + (self.unit() * 2.0 - 1.0) * PITCH_VARIATION
         } else {

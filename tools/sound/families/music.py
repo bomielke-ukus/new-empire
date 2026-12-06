@@ -137,11 +137,11 @@ def score():
 # and its place in the stereo field: the lyre a little left, the flute a
 # little right, the aulos right of centre, the drum in the middle.
 MIX = {
-    "lyre": (-25.0, -0.3),
-    "flute": (-24.5, 0.3),
-    "aulos": (-25.5, 0.12),
-    "aulos2": (-35.0, 0.12),
-    "drum": (-27.0, -0.05),
+    "lyre": (-26.0, -0.3),
+    "flute": (-22.5, 0.3),
+    "aulos": (-23.5, 0.12),
+    "aulos2": (-34.0, 0.12),
+    "drum": (-28.5, -0.05),
     "cymbal": (-36.0, 0.45),
     "shaker": (-38.0, -0.4),
     "drone": (-32.0, 0.0),

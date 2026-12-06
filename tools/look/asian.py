@@ -1484,7 +1484,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         d = 0.0 if i == 0 else 0.1
         sphere(0.065, (0.78 + d * cos(a), 0.55 + d * sin(a), z + 0.065 + (0.09 if i == 0 else 0)), "rock", parent=r,
                segs=10)
-    g.wheel((-0.3, -0.8, z + 0.03), r, 0.2, rot=(0, 0, 0))
+    g.wheel((-0.3, -0.77, z + 0.03), r, 0.2, rot=(0, 0, 0))
     streamer((-0.92, 0.1, z), 1.5, player, r, seed=2)
     lib.attach("smoke_dark", (0.39, 0.45, 0.6), r)  # a smith's hearth in the shed
     return r

@@ -117,17 +117,17 @@ def deposited(v, r):
 
 
 SOUNDS = {
-    "work-chop": entry(chop, 4, "World", -21.0),
-    "work-mine": entry(mine, 4, "World", -22.0),
-    "work-build": entry(build, 4, "World", -21.0),
-    "work-farm": entry(farm, 4, "World", -23.0),
-    "work-forage": entry(forage, 4, "World", -24.0),
-    "deposited": entry(deposited, 3, "World", -21.0),
+    "work-chop": entry(chop, 4, "World", -22.5),
+    "work-mine": entry(mine, 4, "World", -23.5),
+    "work-build": entry(build, 4, "World", -22.5),
+    "work-farm": entry(farm, 4, "World", -24.5),
+    "work-forage": entry(forage, 4, "World", -25.5),
+    "deposited": entry(deposited, 3, "World", -22.5),
 }
 
 # Made and measured, heard in the sampler, but with no cue to play them
 # yet: the simulation's Work event does not say which ore is mined.
 EXTRAS = {
-    "extra-mine-gold": entry(mine_gold, 3, "World", -22.0,
+    "extra-mine-gold": entry(mine_gold, 3, "World", -23.5,
                              note="gold ore: no cue tells gold from stone yet"),
 }

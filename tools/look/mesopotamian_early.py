@@ -22,6 +22,7 @@ import bmesh  # noqa: F401
 import lib
 from lib import BLUE, blob, box, cyl, empty, mat, sphere
 import greek
+import stages_fix
 import mesopotamian as me
 import early
 from greek import basket, cloth, flag, noisy, rod, sack_pile, tint
@@ -372,6 +373,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     of palm rails and reed fence with a horse in the owner's blanket, a mud
     trough, hay heaps."""
     r = empty("me_early_stable", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD_LT, REED)
     _yard(r)
     z = 0.03
     x0, x1, y0, y1 = -0.95, 0.42, 0.38, 0.94
@@ -417,6 +420,8 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     of dates and grain, plain jars, fleeces, a coracle of fish, goods on
     mats, a loaded donkey, a palm."""
     r = empty("me_early_market", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD_LT, REED)
     _yard(r)
     z = 0.03
     small_mudhif(r, -0.92, 0.0, 0.2, 0.92, 0.82, player)

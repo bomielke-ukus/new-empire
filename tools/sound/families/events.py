@@ -22,7 +22,8 @@ def dia(m, steps):
 
 
 def lyre(m, dur, r, gain=1.0, bright=0.65, t60=1.4):
-    return norm(kit.karplus(float(kit.midi_hz(m)), dur, r, brightness=bright, t60=t60)) * gain
+    return norm(kit.karplus(float(kit.midi_hz(m)), max(dur, t60), r, brightness=bright,
+                            t60=t60)) * gain
 
 
 def strum(notes, at, out, r, gap=0.028, gain=0.6, dur=1.4):
@@ -142,7 +143,7 @@ def alarm(v, r):
     are tamed."""
     out = np.zeros(1)
     for k, at in enumerate([0.0, 0.26, 0.52, 1.0]):
-        b = kit.bell(523, 1.6, r, tau=0.9, strike=0.3)
+        b = kit.bell(523, 1.6, r, tau=0.55, strike=0.3)
         b = kit.lp(b, 4200, 2)
         out = kit.place(out, norm(b), at, [1.0, 0.85, 0.9, 0.95][k])
     out = kit.place(out, norm(kit.frame_drum(85, 0.6, r, "centre", 0.3)), 0.0, 0.35)
@@ -197,8 +198,8 @@ def converted(v, r):
 
 
 SOUNDS = {
-    "completed": entry(completed, 2, "World", -19.0),
-    "trained": entry(trained, 2, "World", -20.0),
+    "completed": entry(completed, 2, "World", -20.5),
+    "trained": entry(trained, 2, "World", -21.5),
     "research": entry(research, 1, "Ui", -19.0),
     "fanfare-stone": entry(make_fanfare("stone"), 1, "Ui", -18.0),
     "fanfare-tool": entry(make_fanfare("tool"), 1, "Ui", -18.0),
@@ -207,6 +208,6 @@ SOUNDS = {
     "alarm": entry(alarm, 1, "Ui", -17.0),
     "loss": entry(loss, 2, "Ui", -22.0),
     "idle": entry(idle, 1, "Ui", -23.0),
-    "chant": entry(chant, 2, "World", -20.0),
-    "converted": entry(converted, 1, "World", -20.0),
+    "chant": entry(chant, 2, "World", -21.5),
+    "converted": entry(converted, 1, "World", -21.5),
 }

@@ -643,7 +643,8 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
     let px: [[u8; 4]; 4] = [
         [230, 225, 215, 255],
         [180, 60, 40, 255],
-        [40, 40, 60, 255],
+        // A shadow, translucent near-black, which fades with the ground.
+        [0, 0, 0, 128],
         [90, 140, 200, 255],
     ];
     let png = |name: &str, colour: png::ColorType, data: &[u8]| {
@@ -709,12 +710,34 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
         h: 56.0,
         ..sprite(cx - 12.0, cy - 56.0, view::fog::EXPLORED, false)
     };
+    // Beside it, a row of them down the haze's edge, each fading from its
+    // foot up, neighbours as one; and an effect on a building, taking its
+    // building's fog (`stand`) rather than its own.
+    let edge: Vec<view::SpriteInstance> = (0..5)
+        .map(|k| {
+            let (ex, ey) = view::iso::project(9.5 + 0.5 * k as f32, 10.5 - 0.7 * k as f32, 0.0);
+            view::SpriteInstance {
+                h: 64.0,
+                ..sprite(ex - 12.0, ey - 64.0, view::fog::EXPLORED, false)
+            }
+        })
+        .collect();
+    let (bx2, by2) = view::iso::project(9.5, 9.5, 0.0);
+    let smoke = view::SpriteInstance {
+        stand: Some((bx2, by2)),
+        ..sprite(bx2 - 12.0, by2 - 90.0, 255, false)
+    };
     let scene = Scene {
-        sprites: vec![
-            sprite(ax - 12.0, ay - 24.0, 255, false),
-            sprite(bx - 12.0, by - 24.0, view::fog::EXPLORED, false),
-            tall,
-        ],
+        sprites: [
+            vec![
+                sprite(ax - 12.0, ay - 24.0, 255, false),
+                sprite(bx - 12.0, by - 24.0, view::fog::EXPLORED, false),
+                tall,
+                smoke,
+            ],
+            edge,
+        ]
+        .concat(),
         ui: vec![sprite(8.0, 8.0, 255, true)],
         over: Vec::new(),
     };
@@ -810,7 +833,7 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
     // The UI sprite, texel for texel as without the atmosphere.
     let mut plain = view::raster::Image::new(w, h, [0, 0, 0, 255]);
     view::raster::draw_sprites(&mut plain, &camera, &atlas, &pal, &scene.ui);
-    for (x, y) in [(14, 14), (26, 14), (14, 26), (26, 26)] {
+    for (x, y) in [(14, 14), (26, 14), (26, 26)] {
         let (g, p) = (at(x, y), plain.get(x as i32, y as i32));
         assert!(
             (0..3).all(|k| (g[k] as i32 - p[k] as i32).abs() <= 1),

@@ -38,16 +38,23 @@ def edges(x):
 def seam(x):
     """How audible a loop's seam is: the jump from the last sample to the
     first, against the signal's typical sample-to-sample step (1 is an
-    ordinary step; a click is tens); and the correlation of the spectra
-    of the 50 ms either side (near 1: the same sound carries on)."""
+    ordinary step; a click is tens); and how alike the spectra of the
+    50 ms either side of the seam are, against the same measure taken
+    across twenty points inside the loop (1: the seam is like any other
+    moment; well under 1: something changes there)."""
     m = kit.to_mono(x)
     step = np.sqrt(np.mean(np.diff(m) ** 2)) + 1e-12
     jump = abs(m[0] - m[-1]) / step
     w = kit.n_of(0.05)
-    a = np.abs(np.fft.rfft(m[-w:] * np.hanning(w)))
-    b = np.abs(np.fft.rfft(m[:w] * np.hanning(w)))
-    corr = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
-    return float(jump), corr
+
+    def likeness(a, b):
+        a = np.abs(np.fft.rfft(a * np.hanning(w)))
+        b = np.abs(np.fft.rfft(b * np.hanning(w)))
+        return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
+    at_seam = likeness(m[-w:], m[:w])
+    inside = [likeness(m[i - w:i], m[i:i + w])
+              for i in np.linspace(w, len(m) - w, 22).astype(int)[1:-1]]
+    return float(jump), at_seam / (np.median(inside) + 1e-12)
 
 
 def measure(x, looped=False):

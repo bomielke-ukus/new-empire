@@ -31,10 +31,17 @@ def hall(x, wet=0.25, rt60=1.6):
     return kit.reverb(x, _IRS[key], wet)
 
 
-def entry(fn, variants, bus, target, kind="oneshot", ceiling=-1.0, note=""):
+# The true-peak ceiling a one-shot is limited to, by bus: well under full
+# scale, so that a battle's worth of them summed in the game's mixer stays
+# under it too (crates/audio, recordings::tests::a_busy_battle_does_not_clip).
+CEILINGS = {"World": -8.0, "Voice": -6.0, "Ui": -4.0, "Music": -1.5}
+
+
+def entry(fn, variants, bus, target, kind="oneshot", ceiling=None, note=""):
     """A sound the family renders: `fn(variant, rng)` makes one variation;
     `target` is its loudness in LUFS (active loudness for a one-shot,
-    integrated for a loop)."""
+    integrated for a loop); `ceiling` its true-peak limit (the bus's)."""
+    ceiling = CEILINGS[bus] if ceiling is None else ceiling
     return dict(fn=fn, variants=variants, bus=bus, target=target, kind=kind,
                 ceiling=ceiling, note=note)
 

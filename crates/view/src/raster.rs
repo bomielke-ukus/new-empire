@@ -974,6 +974,7 @@ mod tests {
         };
         let (mut checked, mut covered) = (0, 0);
         let (mut veiled, mut bare) = (0.0f64, 0.0f64);
+        let mut pixels = 0;
         for _ in 0..12 {
             // A third never seen; of the rest, some in sight now.
             let mut fog = sim::Fog::new(w as i32, h as i32);
@@ -1142,6 +1143,21 @@ mod tests {
                             veiled += far(pa);
                             bare += far(a_bare.get(px, py));
                             covered += 1;
+                            // Pixel by pixel, over ground never seen no
+                            // more than the stand's share of the sprite's
+                            // own colour shows against the haze. The sprite
+                            // drawn bare may lie under a neighbour's
+                            // shadow (half black at most, which fog takes
+                            // off), so what it would be without is at most
+                            // twice that. (The slack: the haze at the
+                            // sprite's foot is not quite the haze here.)
+                            let b = a_bare.get(px, py);
+                            let lit = far(b) + (0..3).map(|k| b[k] as f64).sum::<f64>();
+                            assert!(
+                                far(pa) <= atmosphere::SPRITE_STAND as f64 * lit + 12.0,
+                                "over ground never seen at ({x:.2}, {y:.2}): {pa:?} {b:?} vs haze {haze:?}"
+                            );
+                            pixels += 1;
                         }
                         continue;
                     }
@@ -1160,6 +1176,7 @@ mod tests {
             covered > 500,
             "{covered} sprite pixels over ground never seen"
         );
+        assert!(pixels > 500, "{pixels} sprite pixels checked one by one");
         assert!(
             veiled < bare * 0.8,
             "sprites over ground never seen are faded toward the haze: {veiled} vs {bare}"

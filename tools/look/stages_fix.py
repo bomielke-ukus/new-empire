@@ -125,12 +125,18 @@ def _site_extras(rect, tiles, pal, mode, rnd):
         if tiles < 3:
             return
         _pegs(rect, tiles)
+        # stage.site's one pile grows a tower of single blocks past ten:
+        # several piles of ten instead
+        import bpy
+        for ob in list(bpy.context.scene.objects):
+            if ob.name.startswith("stage_block"):
+                bpy.data.objects.remove(ob, do_unlink=True)
         big = tiles >= 4
         s = 1.25 if big else 1.0
-        blocks = [(0.28, 0.27), (0.74, 0.76)] + ([(0.2, 0.78), (0.86, 0.5), (0.5, 0.88)] if big else [])
+        blocks = [(0.68, 0.3), (0.28, 0.27), (0.74, 0.76)] + ([(0.2, 0.78), (0.86, 0.5), (0.5, 0.88)] if big else [])
         timber = [(0.72, 0.56, "y")] + ([(0.42, 0.36, "x"), (0.3, 0.55, "y")] if big else [])
         for (u, v) in blocks:
-            stages.block_pile(*at(u, v), int(6 + 2 * tiles), pal["wall"], rnd, s)
+            stages.block_pile(*at(u, v), 10, pal["wall"], rnd, s)
         for (u, v, ax) in timber:
             stages.timber_stack(*at(u, v), 6 if big else 5, rnd, length=0.75 if big else 0.6, axis=ax)
         return

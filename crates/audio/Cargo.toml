@@ -10,3 +10,14 @@ rust-version.workspace = true
 # Cues are raised by the simulation's events and named by its kinds; the
 # fog decides what the listener may hear.
 sim = { path = "../sim" }
+# The recordings manifest (assets/sounds/sounds.ron).
+serde = { workspace = true }
+ron = { workspace = true }
+# Decoding the recordings at load: the decoder `kira` already uses for the
+# device (the same version, so nothing new is built for WAV), with the Ogg
+# container and the Vorbis codec added: pure Rust, MPL-2.0 like the rest of
+# Symphonia, about a sixth the size of the 16-bit WAV for these sounds. The
+# audio crate decodes itself, not through `kira`: once, at load, and
+# checked to the sample (a looped clip must be exactly its length, the
+# encoder's delay and padding left out, to loop without a gap).
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "wav", "pcm"] }

@@ -279,7 +279,7 @@ def modal(freqs, taus, amps, dur, r, detune=0.0, attack=0.0008):
         out += a * np.sin(2 * np.pi * f * t + ph) * np.exp(-t / tau)
     env = np.clip(t / attack, 0, 1)
     # Whatever still rings at the end is let go, not cut.
-    return fade(out * env, 0, min(0.02, dur * 0.2))
+    return fade(out * env, 0, min(0.05, dur * 0.2))
 
 
 def struck(material, f0, dur, r, tau=0.08, brightness=1.0, noise_level=None, detune=0.02):
@@ -481,6 +481,7 @@ def shaker(dur, r, density=900, bright=(3000, 9000)):
 
 def finger_cymbal(f0, dur, r, tau=0.9):
     """Crotales, struck together: a bright bronze ting, long and pure."""
+    dur = max(dur, tau * 3.5)  # rung out, not cut
     freqs = [f0, f0 * 2.04, f0 * 3.47, f0 * 5.11]
     taus = [tau, tau * 0.6, tau * 0.35, tau * 0.2]
     out = modal(freqs, taus, [1.0, 0.4, 0.25, 0.12], dur, r, 0.003)
@@ -495,6 +496,7 @@ def bell(f0, dur, r, tau=1.4, strike=0.25):
     """A small bronze bell: the hum, prime, minor third, fifth, nominal and
     upper partials of a church bell's spectrum, gentler, the strike a
     soft clank."""
+    dur = max(dur, tau * 1.6 * 3.0)  # rung out, not cut
     ratios = [0.5, 1.0, 1.183, 1.506, 2.0, 2.514, 2.662, 3.011, 4.166]
     amps = [0.5, 0.8, 0.6, 0.35, 1.0, 0.3, 0.25, 0.2, 0.08]
     taus = [tau * 1.6, tau * 1.1, tau * 0.9, tau * 0.6, tau * 0.7, tau * 0.35, tau * 0.3,
@@ -747,12 +749,20 @@ def _running_min(v, w):
     return minimum_filter1d(v, size=2 * w + 1, origin=0, mode="nearest")
 
 
-def normalise(x, target_lufs, block=0.1, ceiling_db=-1.0):
-    """Brings a sound to a loudness, then limits any peak over the ceiling."""
-    l = loudness(x, block)
-    y = x * db(target_lufs - l)
+def normalise(x, target_lufs, block=0.1, ceiling_db=-1.0, passes=4, release=0.015):
+    """Brings a sound to a loudness with its true peak under a ceiling:
+    gain to the target, a fast look-ahead limit on the peaks over the
+    ceiling, and again, a few passes (the limiting costs a little
+    loudness each time). A very peaky sound comes out a little short of
+    its target rather than squashed flat: the check allows 1.5 LU."""
+    y = x
+    for _ in range(passes):
+        y = y * db(target_lufs - loudness(y, block))
+        if true_peak(y) <= db(ceiling_db):
+            break
+        y = limit(y, ceiling_db - 0.3, release=release)
     if true_peak(y) > db(ceiling_db):
-        y = limit(y, ceiling_db - 0.3)
+        y = y * db(ceiling_db - 0.3) / true_peak(y)
     return y
 
 

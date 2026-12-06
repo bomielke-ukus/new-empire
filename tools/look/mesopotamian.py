@@ -39,6 +39,7 @@ from mathutils import Vector
 import lib
 from lib import BLUE, RED, blob, box, cyl, empty, mat, mesh, sphere
 import greek
+import stages_fix
 from greek import (arc_rod, banner, basket, bow, cloth, courses, crate, face, fence, flag,
                    gold, horse_head, lathe, noisy, quiver, rod, sack, sack_pile, shield, target,
                    tint)
@@ -1105,6 +1106,8 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     doors under a reed portico, striped stalls of dates, glazed pots and
     cloth, a loaded donkey, a balance, jars and baskets."""
     r = empty("market", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD, REED)
     box((1.92, 1.92, 0.035), (0, 0, 0.015), brick(MUD_LT, 4.0), parent=r, bevel=0.01)
     z = 0.035
     zt = mud_block(r, -0.94, 0.94, 0.6, 0.94, 0.98, z, ribs=False, band=0.84, band_h=0.06, rosettes=False,
@@ -1196,6 +1199,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     doors under arched openings, a reed lean-to of hay, a palm-rail paddock
     with a horse in a saddle cloth, a trough."""
     r = empty("stable", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD, REED)
     box((1.92, 1.92, 0.03), (0, 0, 0.015), noisy("earth", 0.12, 3.0, 1.0), parent=r, bevel=0.01)
     z = 0.03
     x0, x1, y0, y1, h = -0.94, 0.56, 0.32, 0.94, 1.0

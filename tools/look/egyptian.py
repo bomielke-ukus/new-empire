@@ -3025,8 +3025,8 @@ def gate(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, line=0, open=False):
         loft([(tl, D, 0), (tl - 0.10, D - 0.14, H)], stone, (cx, 0, 0.0), e)
         for ex in (-1, 1):
             for ey in (-1, 1):
-                rod((cx + ex * tl / 2, ey * D / 2, 0), (cx + ex * (tl - 0.10) / 2, ey * (D - 0.14) / 2, H), 0.016,
-                    "yellow", e, segs=5)
+                rod((cx + ex * (tl / 2 - 0.004), ey * D / 2, 0), (cx + ex * (tl - 0.10) / 2, ey * (D - 0.14) / 2, H),
+                    0.016, "yellow", e, segs=5)
         cavetto(e, tl - 0.10, D - 0.14, H, 0.15, 0.05, (cx, 0), 0.085)
         for fy in (-1, 1):
             v = Vector((0, -fy * 0.07, H))
