@@ -8,15 +8,15 @@ def chop(v, r):
     """An axe into a trunk: the bit's bite (a bright crack, a few ms), the
     trunk answering (low wooden modes, a log's), a dull thunk under it, and
     a chip or two flying."""
-    f0 = [210, 236, 198, 224][v]
+    f0 = [410, 455, 385, 435][v]
     bite = kit.bp(kit.white(kit.n_of(0.03), r), 1800, 6500, 2) * kit.ar(kit.n_of(0.03), 0.0003, 0.004)
-    trunk = kit.struck("wood", f0, 0.22, r, tau=0.05, brightness=0.75, noise_level=0.0)
-    thunk = kit.thump(150, 95, 0.12, r, tau=0.03, noise=0.4, noise_cut=500)
+    trunk = kit.struck("wood", f0, 0.22, r, tau=0.045, brightness=0.8, noise_level=0.0)
+    thunk = kit.thump(170, 110, 0.1, r, tau=0.022, noise=0.5, noise_cut=700)
     chips = kit.grains(kit.n_of(0.12), r, 120, 0.003, (2500, 6000)) * kit.ar(kit.n_of(0.12), 0.01, 0.04)
     out = np.zeros(1)
-    out = kit.place(out, norm(bite), 0.0, 0.7)
+    out = kit.place(out, norm(bite), 0.0, 0.8)
     out = kit.place(out, norm(trunk), 0.001, 0.9)
-    out = kit.place(out, norm(thunk), 0.0, 0.6)
+    out = kit.place(out, norm(thunk), 0.0, 0.35)
     out = kit.place(out, norm(chips), 0.015, 0.15)
     out = kit.lp(out, 9000, 2)
     return kit.fade(outdoor(out, 0.1), 0.0005, 0.04)
@@ -55,11 +55,11 @@ def mine_gold(v, r):
 def build(v, r):
     """A wooden mallet on a beam: a rounder, lower knock than the axe, the
     beam ringing a moment; now and then a peg's tick."""
-    f0 = [180, 200, 168, 190][v]
-    beam = kit.struck("wood", f0, 0.3, r, tau=0.075, brightness=0.55, noise_level=0.3)
-    mallet = kit.thump(220, 120, 0.09, r, tau=0.02, noise=0.3, noise_cut=900)
-    out = kit.place(np.zeros(1), norm(beam), 0.0, 0.85)
-    out = kit.place(out, norm(mallet), 0.0, 0.55)
+    f0 = [300, 330, 285, 315][v]
+    beam = kit.struck("wood", f0, 0.3, r, tau=0.07, brightness=0.6, noise_level=0.35)
+    mallet = kit.thump(240, 140, 0.08, r, tau=0.018, noise=0.4, noise_cut=1200)
+    out = kit.place(np.zeros(1), norm(beam), 0.0, 0.9)
+    out = kit.place(out, norm(mallet), 0.0, 0.35)
     if v in (1, 3):
         peg = kit.struck("hollow", 950, 0.06, r, tau=0.012, brightness=0.6)
         out = kit.place(out, norm(peg), 0.003, 0.25)
@@ -93,13 +93,13 @@ def forage(v, r):
     n = kit.n_of(dur)
     t = kit.time(n) / dur
     density = 2500 * np.sin(np.pi * np.clip(t, 0, 1)) ** 1.5 + 50
-    leaves = kit.grains(n, r, density, 0.004, (1500, 5500))
-    body = kit.bp(kit.white(n, r), 400, 1500, 1) * np.sin(np.pi * t) ** 2 * 0.15
-    out = norm(leaves) * 0.8 + norm(body) * 0.25
+    leaves = kit.grains(n, r, density, 0.005, (900, 4200))
+    body = kit.bp(kit.white(n, r), 350, 1400, 1) * np.sin(np.pi * t) ** 2 * 0.15
+    out = norm(leaves) * 0.8 + norm(body) * 0.35
     if v in (0, 2):
         snap = kit.struck("wood", 1300, 0.05, r, tau=0.006, brightness=0.9, noise_level=0.6)
         out = kit.place(out, norm(snap) * 0.4, dur * 0.45)
-    out = kit.lp(out, 6000, 2)
+    out = kit.lp(out, 4500, 2)
     return kit.fade(outdoor(out, 0.06), 0.004, 0.05)
 
 
@@ -108,10 +108,10 @@ def deposited(v, r):
     reward, two quick bright ticks (a coin on a coin, grain on a jar)."""
     thud = kit.thump(130, 80, 0.16, r, tau=0.04, noise=0.6, noise_cut=700)
     out = kit.place(np.zeros(1), norm(thud), 0.0, 0.85)
-    base = [2350, 2500, 2230][v]
+    base = [1480, 1570, 1400][v]
     for i, k in enumerate([1.0, 1.335]):
-        tick = kit.struck("gold", base * k, 0.3, r, tau=0.07, brightness=0.55, noise_level=0.1)
-        out = kit.place(out, norm(kit.lp(tick, 7000, 2)), 0.07 + i * 0.075, 0.33 - i * 0.05)
+        tick = kit.struck("gold", base * k, 0.3, r, tau=0.06, brightness=0.35, noise_level=0.05)
+        out = kit.place(out, norm(kit.lp(tick, 4500, 2)), 0.07 + i * 0.075, 0.28 - i * 0.05)
     return kit.fade(outdoor(out, 0.1), 0.0005, 0.06)
 
 

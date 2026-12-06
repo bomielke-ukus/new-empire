@@ -428,14 +428,6 @@ pub fn sprite_fog(
     // feather: the bilinear light is never lower than the lowest of them.
     let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
         .map(|(cx, cy)| crate::iso::unproject(cx, cy));
-    let lo = |f: fn(f32, f32) -> f32| {
-        corners
-            .iter()
-            .map(|c| c.0)
-            .fold(sx, f)
-            .min(corners.iter().map(|c| c.0).fold(sx, f))
-    };
-    let _ = lo;
     let (mut x0, mut x1, mut y0, mut y1) = (sx, sx, sy, sy);
     for &(cx, cy) in &corners {
         x0 = x0.min(cx);

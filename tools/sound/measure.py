@@ -27,11 +27,12 @@ def bands(x):
 
 
 def edges(x):
-    """The largest sample in the first and last millisecond: a clip that
-    starts or ends mid-wave clicks."""
+    """The first sample, and the largest in the last millisecond: a clip
+    that starts or ends mid-wave clicks. (A strike may reach full level
+    within a millisecond: that is its attack, not a click.)"""
     m = np.abs(kit.to_mono(x))
     k = max(1, kit.n_of(0.001))
-    return float(m[:k].max()), float(m[-k:].max())
+    return float(m[0]), float(m[-k:].max())
 
 
 def seam(x):

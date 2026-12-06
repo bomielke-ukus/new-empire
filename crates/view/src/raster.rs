@@ -575,7 +575,7 @@ pub fn draw_sprites_with(
             let rect = (s.x, s.y, s.w, s.h);
             (
                 atmosphere::sprite_cloud(a.noise, rect, s.light, a.time),
-                atmosphere::sprite_fog(a.noise, a.fog, rect, cam.zoom_level()),
+                atmosphere::sprite_fog(a.noise, a.fog, rect, s.stand, cam.zoom_level()),
             )
         });
         let (x0, y0, zoom) = if s.screen {
@@ -605,34 +605,35 @@ pub fn draw_sprites_with(
         // In the atmosphere, the colour lit, toned and graded at its
         // window pixel; else lit by the fog's light, in bytes.
         let shade = |c: [u8; 4], px: i32, py: i32| -> [u8; 4] {
-            match atmo {
+            match atmosphere.zip(atmo) {
                 None => lit(c, s.light),
-                Some((cloud, fog)) => {
+                Some((a, (cloud, fog))) => {
                     let f = [0, 1, 2].map(|k| c[k] as f32 / 255.0);
-                    // Where the pixel lies across the box, 0 to 1.
-                    let u = (px - x0) as f32 + 0.5;
-                    let v = (py - y0) as f32 + 0.5;
-                    let (u, v) = (u / dw.max(1) as f32, v / dh.max(1) as f32);
-                    let veil = fog.veil(u, v, (1.0 - v) * s.h);
-                    if let Ok(m) = std::env::var("VEILDBG") {
-                        let g = match m.as_str() {
-                            "foot" => f32::from(fog.foot) / 255.0,
-                            _ => veil,
-                        };
-                        return [(g * 255.0) as u8, (g * 255.0) as u8, (g * 255.0) as u8, c[3]];
-                    }
+                    let (wx, wy) = (px as f32 + 0.5, py as f32 + 0.5);
+                    // How far the ground under this very pixel rises out
+                    // of the haze; nothing where there is no fog.
+                    let ground = match a.fog {
+                        Some(lights) if fog.on => {
+                            let (sx, sy) = cam.from_window(wx, wy);
+                            atmosphere::ground_known(a.noise, lights, sx, sy)
+                        }
+                        _ => 1.0,
+                    };
+                    // A shadow fades with the ground it lies on; the rest
+                    // into the haze.
+                    let shadow = atmosphere::is_shadow(c);
+                    let veil = if shadow { 1.0 } else { fog.veil(ground) };
                     let o = atmosphere::sprite_colour(
-                        f,
-                        s.light,
-                        cloud,
-                        veil,
-                        fog.haze,
-                        px as f32 + 0.5,
-                        py as f32 + 0.5,
-                        viewport,
+                        f, s.light, cloud, veil, fog.haze, wx, wy, viewport,
                     );
                     let ch = |k: usize| (o[k] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    [ch(0), ch(1), ch(2), c[3]]
+                    let alpha = if shadow && fog.on {
+                        (atmosphere::shadow_alpha(f32::from(c[3]) / 255.0, ground) * 255.0).round()
+                            as u8
+                    } else {
+                        c[3]
+                    };
+                    [ch(0), ch(1), ch(2), alpha]
                 }
             }
         };
