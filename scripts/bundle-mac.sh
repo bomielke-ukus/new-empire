@@ -37,6 +37,12 @@ cp target/release/new-empire "$app/Contents/MacOS/new-empire"
 cp -R assets/sprites "$app/Contents/Resources/assets/sprites"
 # The ground's grain (view::detail), found beside the sprites.
 cp -R assets/terrain "$app/Contents/Resources/assets/terrain"
+# The new look's colour sets and ground (view::sheets::look_dir), found
+# beside the sprites; without them the game falls back to the old art.
+cp -R assets/look "$app/Contents/Resources/assets/look"
+# The UI font is in the binary; its licence travels with it.
+mkdir -p "$app/Contents/Resources/assets/ui"
+cp assets/ui/OFL.txt assets/ui/README "$app/Contents/Resources/assets/ui/"
 # The campaigns (save::campaigns), found beside the sprites too.
 if [ -d assets/campaigns ]; then
   cp -R assets/campaigns "$app/Contents/Resources/assets/campaigns"
@@ -56,6 +62,9 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 # fallback to placeholders. Check it copied.
 test -f "$app/Contents/Resources/assets/sprites/villager/"*.ron
 test -f "$app/Contents/Resources/assets/terrain/detail.png"
+test -f "$app/Contents/Resources/assets/look/villager/villager.ron"
+test -f "$app/Contents/Resources/assets/look/terrain/grass.png"
+test -f "$app/Contents/Resources/assets/ui/OFL.txt"
 if [ -d assets/campaigns ]; then
   test -n "$(ls "$app/Contents/Resources/assets/campaigns/"*/campaign.ron)"
 fi

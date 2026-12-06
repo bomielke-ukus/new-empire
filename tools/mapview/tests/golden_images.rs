@@ -643,6 +643,282 @@ const SCENES: &[Scene] = &[
             "360",
         ],
     },
+    Scene {
+        // The new art's ground (`docs/look/ground.md`): meadow, dirt, a
+        // forest's floor and a beach blending along wobbling edges, the
+        // sea drifting and foaming at the shore two and a half seconds in,
+        // scenery scattered over it and left out under the trees.
+        name: "look-coast",
+        args: &[
+            "--seed", "1", "--map", "coastal", "--size", "96", "--look", "1", "--zoom", "1",
+            "--fog", "0", "--at", "70,40", "--time", "2.5", "--width", "960", "--height", "540",
+        ],
+    },
+    Scene {
+        // The battle on the new art's ground, through player 0's eyes:
+        // scenery among the fighters, dimmed on ground seen once, none on
+        // ground never seen, none under the Town Center.
+        name: "look-battle",
+        args: &[
+            "--seed",
+            "1",
+            "--scenario",
+            "battle",
+            "--ticks",
+            "140",
+            "--look",
+            "1",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // The same battle without the new art's atmosphere (`--atmo 0`,
+        // `docs/look/atmosphere.md`): the fog black and dimmed, the map's
+        // edge cut, no clouds, no grade, as it was drawn before it.
+        name: "look-battle-flat",
+        args: &[
+            "--seed",
+            "1",
+            "--scenario",
+            "battle",
+            "--ticks",
+            "140",
+            "--look",
+            "1",
+            "--atmo",
+            "0",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // The new art's ground zoomed out: the textures read from their
+        // smaller levels, not shimmering.
+        name: "look-zoomed-out",
+        args: &[
+            "--seed",
+            "1",
+            "--size",
+            "96",
+            "--players",
+            "4",
+            "--ticks",
+            "300",
+            "--zoom",
+            "0.5",
+            "--start",
+            "1",
+            "--fog",
+            "0",
+            "--look",
+            "1",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // A building's life in the new art (`docs/look/buildings.md`): a
+        // house site at its pegs, one a third built in its scaffold, one
+        // two thirds built with its roof not yet on, a finished house, and
+        // theirs fallen to its own rubble on its footprint.
+        name: "look-stages",
+        args: &[
+            "--seed",
+            "1",
+            "--scenario",
+            "stages",
+            "--ticks",
+            "0",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--at",
+            "45,32",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // Every Greek building in the new art, finished (`--scenario
+        // town`): the Wonder, the Town Center and the tall buildings at the
+        // back, the training buildings, farms, a Watch Tower, a stone wall
+        // turning a corner with a gate in it, a palisade and a Dock on the
+        // water, with villagers and soldiers for scale. Only the Greek
+        // buildings are loaded (`docs/look/buildings.md`, "Memory"). The
+        // art is still being made: expect to re-record this as it changes.
+        name: "look-town",
+        args: &[
+            "--scenario",
+            "town",
+            "--civ",
+            "Greeks",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--zoom",
+            "1",
+            "--width",
+            "1600",
+            "--height",
+            "900",
+        ],
+    },
+    Scene {
+        // The Greek town in the Tool Age (`--age tool`): only what that
+        // age can build, and the buildings a player has before the Bronze
+        // Age in their early looks (`docs/look/buildings.md`, "Which
+        // look"): the megaron, thatched huts, a palisaded drill yard, a
+        // log tower, a wattle-fenced field, a log jetty; the range, stable
+        // and market keep their one look.
+        name: "look-town-early",
+        args: &[
+            "--scenario",
+            "town",
+            "--civ",
+            "Greeks",
+            "--age",
+            "tool",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--zoom",
+            "1",
+            "--width",
+            "1600",
+            "--height",
+            "900",
+        ],
+    },
+    Scene {
+        // The new art's units (`docs/look/units.md`): two ranks of
+        // hoplites closing and fighting in front of the Greek Town Center,
+        // blue against red, facings mirrored, a body down, and villagers
+        // foraging and walking in their colour sets.
+        name: "look-phalanx",
+        args: &[
+            "--seed",
+            "3",
+            "--scenario",
+            "phalanx",
+            "--ticks",
+            "200",
+            "--civ",
+            "Greeks",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--zoom",
+            "1.5",
+            "--at",
+            "90,33",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // The new art's smoke and fire (`docs/look/buildings.md`, "Smoke,
+        // flags and fire"): the Egyptian town with some buildings hurt by
+        // the simulation's own axemen (`--scenario burning`), the hearths
+        // smoking and the hurt burning at their fire points, more and
+        // larger as they are worse, at a moment of the renderers' clock.
+        name: "look-burning",
+        args: &[
+            "--scenario",
+            "burning",
+            "--civ",
+            "Egyptians",
+            "--look",
+            "1",
+            "--fog",
+            "0",
+            "--zoom",
+            "1.5",
+            "--at",
+            "27,31",
+            "--time",
+            "0.7",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // The new look's UI (`docs/look/ui.md`): the parchment resource
+        // bar with the resources' own pictures, three villagers selected,
+        // the build grid with each building's own picture and its key on a
+        // key cap, a tooltip over HOUSE, one notice of each kind with the
+        // food flashed, and the minimap in its well.
+        name: "look-hud",
+        args: &[
+            "--seed",
+            "3",
+            "--look",
+            "1",
+            "--hud",
+            "1",
+            "--select",
+            "6",
+            "--notices",
+            "1",
+            "--hover-button",
+            "HOUSE",
+            "--width",
+            "960",
+            "--height",
+            "540",
+        ],
+    },
+    Scene {
+        // The title screen in the new look's skin: the serif title, the
+        // menu's stone buttons on a parchment panel over the diorama, the
+        // cursor on NEW GAME.
+        name: "look-title-screen",
+        args: &[
+            "--screen", "title", "--look", "1", "--ticks", "400", "--width", "960", "--height",
+            "540", "--hover", "480,222",
+        ],
+    },
+    Scene {
+        // The setup screen in the new look's skin at a display scale of
+        // 1.5, where the type and the frames are drawn at their own pixel
+        // size rather than scaled: a Hardest opponent's bonus declared,
+        // the preview in its well, the cursor on START.
+        name: "look-setup-screen",
+        args: &[
+            "--screen",
+            "setup",
+            "--look",
+            "1",
+            "--seed",
+            "1",
+            "--difficulty",
+            "standard,hardest",
+            "--dpi",
+            "1.5",
+            "--width",
+            "1280",
+            "--height",
+            "720",
+            "--hover",
+            "1110,536",
+        ],
+    },
 ];
 
 fn golden_dir() -> PathBuf {

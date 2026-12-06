@@ -364,7 +364,7 @@ fn a_retina_display_scales_the_hud_and_the_wheel_steps_whole_levels() {
         );
     }
     assert!(
-        app.over_hud(100.0, 1440.0 - 10.0) && !app.over_hud(100.0, 1440.0 - 300.0),
+        app.over_hud(100.0, 1440.0 - 10.0) && !app.over_hud(100.0, 1440.0 - 400.0),
         "the panel band is scaled too"
     );
     // Clicking a scaled button still works.
@@ -978,7 +978,7 @@ fn settings_are_edited_on_their_screen_kept_at_once_and_read_back() {
     app.settings_path = path.clone();
     app.replays_dir = scratch("settings-replays");
     app.apply_settings();
-    assert!(app.input.edge_scroll && app.ui_scale() == 1.0);
+    assert!(app.input.edge_scroll && app.ui_scale() == view::settings::DEFAULT_UI_SCALE);
     press(&mut app, ShellAction::Settings);
     assert_eq!(app.shell, Shell::Settings);
     press(&mut app, ShellAction::SettingScale(1));
@@ -1055,7 +1055,7 @@ fn settings_are_edited_on_their_screen_kept_at_once_and_read_back() {
     press(&mut app, ShellAction::Settings);
     press(&mut app, ShellAction::ResetSettings);
     assert_eq!(app.settings, Settings::default());
-    assert_eq!(app.ui_scale(), 1.0);
+    assert_eq!(app.ui_scale(), view::settings::DEFAULT_UI_SCALE);
     assert!(std::fs::read_to_string(&path).unwrap().contains("Space"));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&app.replays_dir);
@@ -3286,4 +3286,523 @@ fn the_computer_plays_its_side_of_a_shipped_scenario() {
         );
         assert!(app.sim.outcome().is_none(), "{id}");
     }
+}
+
+/// The new art is kept in the file at once but drawn only from the next
+/// start: the atlas built at this one is untouched, and the next start's
+/// `load_settings` builds it with the colour sets, as `load_art` finds them.
+#[test]
+fn the_new_art_is_kept_at_once_and_drawn_from_the_next_start() {
+    let mut app = app();
+    // On out of the box; this start is one with it turned off.
+    assert!(app.settings.new_art);
+    app.settings.new_art = false;
+    assert_eq!(app.atlas.colour_pages, 0, "off, the look is not read");
+    let frames = app.atlas.frames().len();
+    app.shell_action(ShellAction::ToggleNewArt);
+    assert!(app.settings.new_art);
+    let text = std::fs::read_to_string(&app.settings_path).unwrap();
+    assert!(text.contains("new_art: true"), "{text}");
+    assert_eq!(app.atlas.frames().len(), frames, "not until the next start");
+    assert_eq!(app.atlas.colour_pages, 0);
+    // The next start reads the file and loads the look.
+    let mut next = App::new();
+    next.settings_path = app.settings_path.clone();
+    next.load_settings();
+    assert!(next.settings.new_art);
+    let (sheets, _) = view::sheets::load_art(
+        view::sheets::default_dir().as_deref(),
+        view::sheets::look_dir().as_deref(),
+        true,
+    );
+    assert_eq!(
+        next.atlas.colour_pages > 0,
+        sheets
+            .iter()
+            .any(|s| s.colour && view::sprites::set_target(&s.name).is_some()),
+        "colour pages exactly when there are colour sets to draw"
+    );
+    // And the ground: its textures and the scenery over it
+    // (`docs/look/ground.md`), which the first start had none of.
+    assert!(app.ground_art.is_none() && app.scenery.is_empty());
+    assert_eq!(
+        next.ground_art.is_some(),
+        view::sheets::look_dir().is_some_and(|d| d.join("terrain").join("grass.png").exists())
+    );
+    if next.ground_art.is_some() {
+        assert!(!next.scenery.is_empty());
+    }
+    app.shell_action(ShellAction::ToggleNewArt);
+    assert!(!app.settings.new_art);
+}
+
+/// The new art's atmosphere (`docs/look/atmosphere.md`) is on out of the
+/// box and kept in the file at once when turned off, for a slow machine.
+#[test]
+fn the_atmosphere_is_on_by_default_and_kept_when_turned_off() {
+    let mut app = app();
+    assert!(app.settings.atmosphere);
+    app.shell_action(ShellAction::ToggleAtmosphere);
+    assert!(!app.settings.atmosphere);
+    let text = std::fs::read_to_string(&app.settings_path).unwrap();
+    assert!(text.contains("atmosphere: false"), "{text}");
+    app.shell_action(ShellAction::ToggleAtmosphere);
+    assert!(app.settings.atmosphere);
+}
+
+/// With the new art on, a match's atlas holds the units its sides can have
+/// and no others (`docs/look/units.md`, "Memory"); one that turns up
+/// anyway (a cheat's spawn, a scenario's trigger) has its colour set loaded
+/// the tick it appears and is never drawn as a placeholder. A priest's
+/// convert is always among the sides' units, so needs nothing.
+#[test]
+fn a_unit_the_match_was_loaded_without_is_loaded_when_it_turns_up() {
+    use view::sprites::{Loadout, COLOUR_PAGE};
+    let mut app = app();
+    app.art = Some(Loadout::FIRST);
+    app.sim = Simulation::new(
+        1,
+        SimConfig {
+            map: MapSpec {
+                kind: MapKind::Flat,
+                size: 48,
+                players: 2,
+            },
+            civs: vec![sim::Civ::Greeks, sim::Civ::Greeks],
+            wander: false,
+            ..SimConfig::default()
+        },
+    );
+    app.enter_match();
+    let have = app.art.unwrap();
+    assert!(have.units.contains(kinds::HOPLITE));
+    assert!(
+        !have.units.contains(kinds::CHARIOT_ARCHER),
+        "the Greeks have none"
+    );
+    let colour = |app: &App, kind| {
+        app.atlas
+            .frame(kind, 1)
+            .is_some_and(|(f, _)| f.page & COLOUR_PAGE != 0)
+    };
+    assert!(colour(&app, kinds::HOPLITE));
+    assert!(!colour(&app, kinds::CHARIOT_ARCHER));
+    assert!(!app.atlas.loaded_sets.iter().any(|s| s == "chariot_archer"));
+    app.sim.issue(Command {
+        player: 0,
+        kind: sim::CommandKind::Spawn {
+            kind: kinds::CHARIOT_ARCHER,
+            pos: sim::nav::centre((20, 20)),
+        },
+    });
+    let now = Instant::now();
+    for _ in 0..3 {
+        app.tick_once(now);
+    }
+    assert!(app
+        .sim
+        .world()
+        .slots()
+        .any(|s| app.sim.world().kind[s.index()] == kinds::CHARIOT_ARCHER));
+    let now_have = app.art.unwrap();
+    assert!(now_have.units.contains(kinds::CHARIOT_ARCHER));
+    assert!(now_have.covers(have), "nothing else was let go");
+    assert!(
+        colour(&app, kinds::CHARIOT_ARCHER),
+        "drawn from its colour set"
+    );
+}
+
+/// The HUD's pictures are baked for the scale the window draws at: with the
+/// new art's skin on, changing the HUD size in the settings, or the window
+/// moving to a display of another density, bakes them again for the new
+/// device scale before the next frame, and a replay or the editor, whose
+/// viewer is any side, has every architecture's buttons
+/// (`docs/look/ui.md`, "Pictures: size").
+#[test]
+fn the_huds_pictures_are_baked_again_when_the_scale_changes() {
+    use view::skin::Pictures;
+    use view::sprites::{Architectures, Atlas, ATLAS_PAGE_HEIGHT};
+    let mut app = App::new();
+    app.camera.viewport = (1280.0, 720.0);
+    app.camera.dpi = 1.0;
+    app.settings_path = scratch("pictures-scale").join("settings.ron");
+    app.replays_dir = scratch("pictures-scale-replays");
+    app.apply_settings();
+    assert_eq!(app.ui_scale(), view::settings::DEFAULT_UI_SCALE);
+    // Nothing to bake while the skin is off.
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), None);
+    // With it on, baked for the scale in use.
+    let spec = app.skin_spec();
+    assert_eq!(spec.pictures, Pictures::At(1), "125 % on a 1x display");
+    app.atlas = Atlas::with_sheets_spec(&[], ATLAS_PAGE_HEIGHT, Some(spec));
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), Some(spec));
+    // The settings screen's HUD size.
+    app.settings.ui_scale = 2.0;
+    app.apply_settings();
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(3));
+    // A display of twice the density at 100 %: 2x as well; and past the
+    // largest, the largest.
+    app.settings.ui_scale = 1.0;
+    app.apply_settings();
+    app.camera.dpi = 2.0;
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(3));
+    app.camera.dpi = 1.0;
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec().unwrap().pictures, Pictures::At(0));
+    // The buttons are the local player's; every side's in the editor.
+    assert_eq!(
+        app.skin_spec().buttons,
+        Architectures::of_sides(&[app.sim.civ(ME)])
+    );
+    assert_ne!(app.skin_spec().buttons, Architectures::ALL);
+    app.shell = Shell::Editor;
+    assert_eq!(app.skin_spec().buttons, Architectures::ALL);
+    app.ensure_pictures();
+    assert_eq!(app.atlas.skin_spec(), Some(app.skin_spec()));
+}
+
+/// Whether the real art is there with its early looks, which the tests of
+/// the tiers in use need (`docs/look/buildings.md`, "Only the tiers in
+/// use"); they pass without it, having nothing to load.
+fn early_looks_exported() -> bool {
+    view::sheets::look_dir()
+        .is_some_and(|d| d.join("house_early").is_dir() && d.join("house_egyptian_early").is_dir())
+}
+
+/// An app with the new art on in a match of the Greeks (the player)
+/// against the Egyptians, both in the Stone Age, entered as a match is.
+fn tiered_match() -> App {
+    let mut app = app();
+    app.art = Some(Loadout::FIRST);
+    app.sim = Simulation::new(
+        1,
+        SimConfig {
+            map: MapSpec {
+                kind: MapKind::Flat,
+                size: 48,
+                players: 2,
+            },
+            starting_stockpile: [20_000; 4],
+            civs: vec![sim::Civ::Greeks, sim::Civ::Egyptians],
+            wander: false,
+            ..SimConfig::default()
+        },
+    );
+    app.enter_match();
+    app
+}
+
+/// Spawns `kind` for `player` at a tile and returns it.
+fn spawn_for(app: &mut App, player: u8, kind: u16, x: i32, y: i32) -> EntityId {
+    app.sim.issue(Command {
+        player,
+        kind: CommandKind::Spawn {
+            kind,
+            pos: Vec2Fx::from_int(x, y),
+        },
+    });
+    tick(app, 3);
+    let w = app.sim.world();
+    w.slots()
+        .filter(|s| w.kind[s.index()] == kind && w.owner[s.index()] == player)
+        .map(|s| w.id_at(s))
+        .last()
+        .unwrap()
+}
+
+/// Ticks the match as the window does (the art kept up after each), with
+/// every building checked drawn after every tick.
+fn tick(app: &mut App, ticks: u32) {
+    let now = Instant::now();
+    for _ in 0..ticks {
+        app.tick_once(now);
+        assert_buildings_drawn(app);
+    }
+}
+
+/// A side's settlement, able to research the Tool Age: a Town Center
+/// (which is returned, with where it stands), two buildings of the Stone
+/// Age and a house.
+fn settle(app: &mut App, player: u8, (x, y): (i32, i32)) -> (EntityId, (i32, i32)) {
+    let tc = spawn_for(app, player, kinds::TOWN_CENTER, x, y);
+    spawn_for(app, player, kinds::STOREHOUSE, x + 5, y);
+    spawn_for(app, player, kinds::BARRACKS, x, y + 5);
+    spawn_for(app, player, kinds::HOUSE, x + 5, y + 5);
+    (tc, (x, y))
+}
+
+/// Starts `player`'s research of `age` at the Town Center `tc` (settled
+/// at `at`).
+fn research_age(app: &mut App, player: u8, (tc, at): (EntityId, (i32, i32)), age: sim::TechId) {
+    if age == tech::AGE_BRONZE {
+        spawn_for(app, player, kinds::ARCHERY_RANGE, at.0 - 5, at.1);
+        spawn_for(app, player, kinds::MARKET, at.0, at.1 - 5);
+    }
+    let r = app.sim.can_research(player, tc, age);
+    assert!(r.is_ok(), "{r:?}");
+    app.sim.issue(Command {
+        player,
+        kind: CommandKind::Research {
+            building: tc,
+            tech: age,
+        },
+    });
+    // Commands take effect on the third tick.
+    tick(app, 3);
+}
+
+/// Ticks of the research at the head of `tc`'s queue to go.
+fn research_left(app: &App, (tc, _): (EntityId, (i32, i32))) -> u32 {
+    let w = app.sim.world();
+    let i = w.slot(tc).unwrap().index();
+    let head = w.production[i].as_ref().unwrap().queue[0];
+    let sim::Item::Tech(t) = head.item else {
+        panic!("not researching")
+    };
+    tech::info(t).unwrap().ticks() - head.progress
+}
+
+/// Waits for the atlas building in the background, then ticks once, which
+/// swaps it in.
+fn land_art(app: &mut App) {
+    let started = Instant::now();
+    while app.art_job.as_ref().is_some_and(|j| !j.is_finished()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "the art job hangs"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    tick(app, 1);
+}
+
+/// Every Town Center, House, Storehouse and Barracks standing (each with
+/// an early look in both architectures) is drawn from a colour frame of
+/// its owner's architecture: in its owner's age's tier when the atlas
+/// holds that, else in the other tier, never another architecture's, never
+/// nothing.
+fn assert_buildings_drawn(app: &App) {
+    use view::sprites::{arch_index, look_id, Tiers, COLOUR_PAGE, EARLY};
+    let have = app.art.unwrap();
+    let w = app.sim.world();
+    for s in w.slots() {
+        let i = s.index();
+        let kind = w.kind[i];
+        if ![
+            kinds::HOUSE,
+            kinds::TOWN_CENTER,
+            kinds::STOREHOUSE,
+            kinds::BARRACKS,
+        ]
+        .contains(&kind)
+        {
+            continue;
+        }
+        let owner = w.owner[i];
+        let age = app.sim.player(owner).unwrap().age.index() as u8;
+        let arch = app
+            .sim
+            .civ(owner)
+            .map_or(0, |c| arch_index(c.info().architecture));
+        let id = app.atlas.variant(kind, age, arch);
+        let (f, _) = app.atlas.frame(id, 0).expect("drawn");
+        assert_ne!(f.page & COLOUR_PAGE, 0, "in colour");
+        let early = look_id(kind, EARLY, arch);
+        let late = if arch == 0 {
+            kind
+        } else {
+            look_id(kind, 0, arch)
+        };
+        let in_tier = have.tiers.covers(Tiers::for_age(arch, age));
+        let want = match (age < 2, in_tier) {
+            (true, true) | (false, false) => early,
+            _ => late,
+        };
+        assert_eq!(id, want, "kind {kind} of side {owner} in age {age}, {have}");
+    }
+}
+
+fn loaded(app: &App, set: &str) -> bool {
+    app.atlas.loaded_sets.iter().any(|s| s == set)
+}
+
+/// Only the tiers in use (`docs/look/buildings.md`, "Memory"): a match
+/// starts with each architecture's early look alone; a side nearing the
+/// end of its research of the Bronze Age has its architecture's late look
+/// built in the background; should the age come first, its buildings are
+/// drawn in its early look meanwhile; the built atlas is swapped in, and
+/// once no side is in the early look it is let go: two swaps for one side's
+/// advance, and none more after.
+#[test]
+fn ageing_up_loads_the_late_tier_and_lets_the_early_go() {
+    use view::sprites::{look_id, Tiers, EARLY};
+    if !early_looks_exported() {
+        return;
+    }
+    let mut app = tiered_match();
+    let (g, e) = (Some(sim::Civ::Greeks), Some(sim::Civ::Egyptians));
+    let have = app.art.unwrap();
+    assert_eq!(have.tiers, Tiers::of_sides(&[(g, 0), (e, 0)]));
+    for set in [
+        "house_early",
+        "house_egyptian_early",
+        "farm_egyptian",
+        "temple",
+    ] {
+        assert!(loaded(&app, set), "{set}");
+    }
+    for set in ["house", "house_egyptian", "farm"] {
+        assert!(!loaded(&app, set), "{set}");
+    }
+    let tc = settle(&mut app, 0, (10, 10));
+    settle(&mut app, 1, (34, 34));
+    research_age(&mut app, 0, tc, tech::AGE_TOOL);
+    tick(&mut app, tech::info(tech::AGE_TOOL).unwrap().ticks() + 2);
+    assert_eq!(app.sim.player(0).unwrap().age, Age::Tool);
+    assert!(
+        app.art_job.is_none(),
+        "the Tool Age is drawn in the early look"
+    );
+    research_age(&mut app, 0, tc, tech::AGE_BRONZE);
+    tick(&mut app, 1);
+    assert!(app.art_job.is_none(), "not yet: a minute and a half to go");
+    // Held back, as on a slow machine: the age comes first.
+    let (gate, held) = std::sync::mpsc::channel();
+    let both = have.with_tiers(have.tiers.union(Tiers::for_age(0, 2)));
+    app.art_job = Some(tiers::ArtJob::start_after(
+        both,
+        app.max_texture,
+        app.skin_spec(),
+        Some(held),
+    ));
+    let left = research_left(&app, tc);
+    tick(&mut app, left + 1);
+    assert_eq!(app.sim.player(0).unwrap().age, Age::Bronze);
+    assert_eq!(app.art, Some(have), "not swapped yet");
+    assert_eq!(
+        app.atlas.variant(kinds::HOUSE, 2, 0),
+        look_id(kinds::HOUSE, EARLY, 0)
+    );
+    draw(&mut app);
+    gate.send(()).unwrap();
+    land_art(&mut app);
+    assert_eq!(app.art_swaps, 1);
+    assert_eq!(app.art, Some(both));
+    assert_eq!(app.atlas.variant(kinds::HOUSE, 2, 0), kinds::HOUSE);
+    assert!(loaded(&app, "house") && loaded(&app, "farm"));
+    draw(&mut app);
+    // No Greek is in the early look now: it goes, in the background.
+    assert!(app.art_job.is_some());
+    land_art(&mut app);
+    assert_eq!(app.art_swaps, 2);
+    assert_eq!(app.art.unwrap().tiers, Tiers::of_sides(&[(g, 2), (e, 0)]));
+    assert!(!loaded(&app, "house_early") && loaded(&app, "house_egyptian_early"));
+    draw(&mut app);
+    tick(&mut app, 200);
+    assert!(app.art_job.is_none() && app.art_swaps == 2, "settled");
+}
+
+/// The Egyptians' advance, unheld: their late look is built while their
+/// research of the Bronze Age has its last seconds to go and is in on the
+/// tick the age arrives; their early look stays while the Greeks remember
+/// an Egyptian house seen in the Stone Age (drawn as it was seen, so the
+/// advance is not given away), and goes once it is seen again. A replay of
+/// the match does the same.
+#[test]
+fn an_early_look_remembered_stays_until_seen_again_and_a_replay_follows() {
+    use view::sprites::{look_id, Tiers};
+    if !early_looks_exported() {
+        return;
+    }
+    let mut app = tiered_match();
+    let (g, e) = (Some(sim::Civ::Greeks), Some(sim::Civ::Egyptians));
+    settle(&mut app, 0, (8, 8));
+    let tc = settle(&mut app, 1, (34, 34));
+    // A Greek scout sees an Egyptian house, and leaves.
+    let house = spawn_for(&mut app, 1, kinds::HOUSE, 40, 24);
+    let scout = spawn_for(&mut app, 0, kinds::CLUBMAN, 40, 22);
+    tick(&mut app, 3);
+    app.sim.issue(Command {
+        player: 0,
+        kind: CommandKind::Despawn { id: scout },
+    });
+    tick(&mut app, 3);
+    let fog = app.sim.fog(0).unwrap();
+    assert!(fog.memories().any(|(_, m)| m.id == house && m.age == 0));
+    research_age(&mut app, 1, tc, tech::AGE_TOOL);
+    tick(&mut app, tech::info(tech::AGE_TOOL).unwrap().ticks() + 2);
+    research_age(&mut app, 1, tc, tech::AGE_BRONZE);
+    let left = research_left(&app, tc);
+    tick(&mut app, left - tiers::COMING_LEAD - 1);
+    assert!(app.art_job.is_none());
+    tick(&mut app, 1);
+    assert!(app.art_job.is_some(), "coming");
+    land_art(&mut app);
+    assert_eq!(
+        app.art.unwrap().tiers,
+        Tiers::of_sides(&[(g, 0), (e, 0), (e, 2)])
+    );
+    let left = research_left(&app, tc);
+    tick(&mut app, left);
+    assert_eq!(app.sim.player(1).unwrap().age, Age::Bronze);
+    assert_eq!(
+        app.atlas.variant(kinds::HOUSE, 2, 1),
+        look_id(kinds::HOUSE, 0, 1),
+        "the late look on the tick the age arrives"
+    );
+    tick(&mut app, 2 * tiers::REMEMBERED_EVERY as u32);
+    assert!(app.art_job.is_none(), "the remembered house keeps it");
+    assert!(app.art.unwrap().tiers.early(1));
+    // Seen again: as it is now.
+    spawn_for(&mut app, 0, kinds::CLUBMAN, 40, 22);
+    tick(&mut app, 2 * tiers::REMEMBERED_EVERY as u32);
+    land_art(&mut app);
+    assert_eq!(app.art.unwrap().tiers, Tiers::of_sides(&[(g, 0), (e, 2)]));
+    let swaps = app.art_swaps;
+    assert_eq!(swaps, 2);
+    // The replay: loaded as the match was, and the tiers follow its ages.
+    let replay = app.sim.replay();
+    app.sim = Simulation::new(replay.seed, replay.config.clone());
+    let ticks = replay.ticks;
+    app.playback = Some(Playback { replay, next: 0 });
+    app.enter_match();
+    assert_eq!(app.art.unwrap().tiers, Tiers::of_sides(&[(g, 0), (e, 0)]));
+    assert_eq!(app.tier_viewers(), vec![0, 1]);
+    while app.sim.tick() < ticks {
+        tick(&mut app, 1);
+        if app.art_job.as_ref().is_some_and(|j| j.is_finished()) {
+            tick(&mut app, 1);
+        }
+    }
+    land_art(&mut app);
+    land_art(&mut app);
+    assert!(app.art.unwrap().tiers.late(1));
+}
+
+/// A match entered in a later age (a saved game, a replay, a scenario whose
+/// sides start in the Iron Age) is loaded with the tiers of the ages it is
+/// in: here the late looks alone; and the editor loads everything.
+#[test]
+fn a_match_entered_in_the_iron_age_loads_only_the_late_looks() {
+    use view::sprites::Tiers;
+    if !early_looks_exported() {
+        return;
+    }
+    let mut app = app();
+    app.art = Some(Loadout::FIRST);
+    // The title's diorama: a scenario of the Greeks and the Egyptians in
+    // the Iron Age.
+    app.sim = view::diorama::Diorama::new().unwrap().sim().clone();
+    app.enter_match();
+    let have = app.art.unwrap();
+    assert_eq!(have.tiers, Tiers::LATE.of(have.archs));
+    assert!(loaded(&app, "house") && !loaded(&app, "house_early"));
+    tick(&mut app, 50);
+    assert!(app.art_job.is_none());
+    draw(&mut app);
 }

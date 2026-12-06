@@ -3,6 +3,7 @@
 use sim::kinds;
 use sim::{KindId, PlayerId, Simulation, Visibility};
 
+use crate::camera::Camera;
 use crate::fog;
 use crate::palette::{self, PLAYER_COLOURS};
 use crate::terrain::terrain_colour;
@@ -35,6 +36,16 @@ fn mark(kind: KindId, owner: PlayerId) -> [u8; 4] {
     }
 }
 
+/// Ground never seen on the minimap: black.
+pub const UNSEEN: [u8; 4] = [0, 0, 0, 255];
+/// Ground never seen on the minimap with the new look's skin: the haze's
+/// ink blue ([`crate::atmosphere::HAZE_DARK`]), so the minimap's unknown
+/// is the world's, set in its dark well.
+pub const UNSEEN_HAZE: [u8; 4] = [43, 48, 66, 255];
+/// The map's edge on the minimap with the skin: its bronze
+/// ([`crate::skin::BRONZE`]).
+pub const EDGE: [u8; 4] = crate::skin::BRONZE;
+
 /// A mark drawn over the minimap: the flash of an attack, the ping of a
 /// loss (`docs/03` §6.3).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,7 +77,22 @@ impl Minimap {
     /// [`Minimap::render_for`] with marks drawn over it, each a square
     /// centred on its tile.
     pub fn render_marked(sim: &Simulation, viewer: Option<u8>, marks: &[Mark]) -> Minimap {
-        let mut m = Minimap::render_plain(sim, viewer);
+        Minimap::render_marked_in(sim, viewer, marks, false)
+    }
+
+    /// [`Minimap::render_marked`], with the new look's skin if `skin`
+    /// (`docs/look/ui.md`): ground never seen is the world's haze
+    /// ([`UNSEEN_HAZE`]) rather than black, and the map's edge is a thin
+    /// bronze line ([`EDGE`]), so the diamond reads against its dark well
+    /// and, at its top point, against the haze over the world.
+    pub fn render_marked_in(
+        sim: &Simulation,
+        viewer: Option<u8>,
+        marks: &[Mark],
+        skin: bool,
+    ) -> Minimap {
+        let unseen = if skin { UNSEEN_HAZE } else { UNSEEN };
+        let mut m = Minimap::render_plain(sim, viewer, unseen);
         for mark in marks {
             let r = (mark.size.max(1) - 1) / 2;
             for dy in -r..=mark.size.max(1) - 1 - r {
@@ -78,10 +104,20 @@ impl Minimap {
                 }
             }
         }
+        if skin {
+            let (w, h) = (m.width, m.height);
+            for y in 0..h {
+                for x in 0..w {
+                    if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                        m.pixels[(y * w + x) as usize] = EDGE;
+                    }
+                }
+            }
+        }
         m
     }
 
-    fn render_plain(sim: &Simulation, viewer: Option<u8>) -> Minimap {
+    fn render_plain(sim: &Simulation, viewer: Option<u8>, unseen: [u8; 4]) -> Minimap {
         let map = sim.map();
         let fog = viewer.and_then(|p| sim.fog(p));
         let (w, h) = (map.width() as u32, map.height() as u32);
@@ -89,6 +125,10 @@ impl Minimap {
         for y in 0..h as i32 {
             for x in 0..w as i32 {
                 let state = fog.map_or(Visibility::Visible, |f| f.state(x, y));
+                if state == Visibility::Unexplored {
+                    pixels[(y as u32 * w + x as u32) as usize] = unseen;
+                    continue;
+                }
                 let c = terrain_colour(map.terrain(x, y));
                 let shade = (0.82 + 0.06 * map.elevation(x, y) as f32)
                     * fog::tile_light(state) as f32
@@ -205,6 +245,16 @@ impl MinimapRect {
         ]
     }
 
+    /// Map fraction `(u, v)` → window pixel: the inverse of
+    /// [`MinimapRect::to_uv`], for any `(u, v)` (outside the map it lands
+    /// outside the diamond).
+    pub fn from_uv(&self, u: f32, v: f32) -> (f32, f32) {
+        (
+            self.cx + (u - v) * self.w * 0.5,
+            self.cy + (u + v - 1.0) * self.h * 0.5,
+        )
+    }
+
     /// Window pixel → map fraction `(u, v)` in `[0, 1]`, or `None` outside
     /// the diamond.
     pub fn to_uv(&self, px: f32, py: f32) -> Option<(f32, f32)> {
@@ -214,6 +264,59 @@ impl MinimapRect {
         let v = (ly - lx + 1.0) * 0.5;
         ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some((u, v))
     }
+}
+
+/// The four corners of what `camera` sees of the ground, top left, top
+/// right, bottom right and bottom left of the window, as fractions `(u, v)`
+/// of a `map`-tile map (outside `[0, 1]` where the window sees past the
+/// map's edge).
+pub fn view_corners(camera: &Camera, map: (i32, i32)) -> [(f32, f32); 4] {
+    let (w, h) = camera.viewport;
+    [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(px, py)| {
+        let (tx, ty) = camera.window_to_world(px, py);
+        (tx / map.0.max(1) as f32, ty / map.1.max(1) as f32)
+    })
+}
+
+/// A line segment between two window pixels.
+pub type Segment = ((f32, f32), (f32, f32));
+
+/// The part of the segment `a`-`b` inside the unit square, if any
+/// (Liang-Barsky).
+fn clip_unit(a: (f32, f32), b: (f32, f32)) -> Option<Segment> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, q) in [(-dx, a.0), (dx, 1.0 - a.0), (-dy, a.1), (dy, 1.0 - a.1)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    (t0 < t1).then_some((
+        (a.0 + dx * t0, a.1 + dy * t0),
+        (a.0 + dx * t1, a.1 + dy * t1),
+    ))
+}
+
+/// The camera's view box on the minimap `rect` (`docs/look/ui.md`): the
+/// four sides of the window's ground, as segments between window pixels,
+/// each cut to what lies on the map, so none strays outside the diamond.
+/// On a square map the iso projection makes the box an upright rectangle
+/// on the 2:1 diamond; a corner off the map cuts the sides short.
+pub fn view_box(camera: &Camera, map: (i32, i32), rect: MinimapRect) -> Vec<Segment> {
+    let c = view_corners(camera, map);
+    (0..4)
+        .filter_map(|i| clip_unit(c[i], c[(i + 1) % 4]))
+        .map(|(a, b)| (rect.from_uv(a.0, a.1), rect.from_uv(b.0, b.1)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -238,6 +341,147 @@ mod tests {
             "outside the diamond"
         );
         assert_eq!(r.to_uv(0.0, 0.0), None);
+    }
+
+    /// The extent `(min_x, min_y, max_x, max_y)` of a view box's ends.
+    fn extent(sides: &[Segment]) -> (f32, f32, f32, f32) {
+        let pts = sides.iter().flat_map(|&(a, b)| [a, b]);
+        pts.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |e, p| {
+            (e.0.min(p.0), e.1.min(p.1), e.2.max(p.0), e.3.max(p.1))
+        })
+    }
+
+    /// The camera's view box (`docs/look/ui.md`): its corners are the
+    /// window's corners' ground points on the diamond, so each goes back
+    /// through the map to the window's own corner; on a square map the
+    /// iso projection makes them an upright rectangle.
+    #[test]
+    fn the_view_box_corners_are_the_cameras_view_corners() {
+        let rect = MinimapRect::bottom_right((1280.0, 720.0), 256.0, 16.0);
+        let mut cam = Camera::new(128, 128, (1280.0, 720.0));
+        cam.set_zoom_index(2);
+        cam.look_at_tile(60.0, 66.0);
+        let sides = view_box(&cam, (128, 128), rect);
+        assert_eq!(sides.len(), 4, "all of it is on the map");
+        let window = [(0.0, 0.0), (1280.0, 0.0), (1280.0, 720.0), (0.0, 720.0)];
+        for (i, &(a, b)) in sides.iter().enumerate() {
+            // Each side starts where the last ended.
+            assert_eq!(b, sides[(i + 1) % 4].0);
+            // Its start, taken off the minimap and through the world,
+            // is the window's corner.
+            let (u, v) = rect.to_uv(a.0, a.1).expect("on the diamond");
+            let (sx, sy) = crate::iso::project(u * 128.0, v * 128.0, 0.0);
+            let (wx, wy) = cam.to_window(sx, sy);
+            assert!(
+                (wx - window[i].0).abs() < 0.5 && (wy - window[i].1).abs() < 0.5,
+                "corner {i}: {wx},{wy}"
+            );
+            // And the side is a row or a column of the minimap.
+            assert!(
+                (a.0 - b.0).abs() < 0.01 || (a.1 - b.1).abs() < 0.01,
+                "side {i}: {a:?} {b:?}"
+            );
+        }
+        // Its middle is where the camera looks.
+        let (x0, y0, x1, y1) = extent(&sides);
+        let (cx, cy) = rect.from_uv(60.0 / 128.0, 66.0 / 128.0);
+        assert!(((x0 + x1) / 2.0 - cx).abs() < 0.5 && ((y0 + y1) / 2.0 - cy).abs() < 0.5);
+    }
+
+    /// Zooming in shows less ground, so the box shrinks, level by level.
+    #[test]
+    fn the_view_box_shrinks_as_the_camera_zooms_in() {
+        let rect = MinimapRect::bottom_right((1280.0, 720.0), 256.0, 16.0);
+        let mut cam = Camera::new(128, 128, (1280.0, 720.0));
+        cam.set_zoom_index(0);
+        let mut last = f32::MAX;
+        for zoom in 0..crate::camera::ZOOM_LEVELS.len() {
+            cam.set_zoom_index(zoom);
+            let (x0, y0, x1, y1) = extent(&view_box(&cam, (128, 128), rect));
+            let area = (x1 - x0) * (y1 - y0);
+            assert!(area < last, "zoom {zoom}: {area} >= {last}");
+            last = area;
+        }
+    }
+
+    /// Wherever the camera looks, at any zoom and size of window, no part
+    /// of the box leaves the diamond.
+    #[test]
+    fn the_view_box_stays_on_the_minimap() {
+        let rect = MinimapRect::bottom_right((1280.0, 720.0), 256.0, 16.0);
+        let inside = |p: (f32, f32)| {
+            let (lx, ly) = (
+                (p.0 - rect.cx) / (rect.w / 2.0),
+                (p.1 - rect.cy) / (rect.h / 2.0),
+            );
+            lx.abs() + ly.abs() <= 1.0 + 1e-3
+        };
+        let mut seen_cut = false;
+        for viewport in [(1280.0, 720.0), (3840.0, 2160.0), (400.0, 300.0)] {
+            for zoom in 0..crate::camera::ZOOM_LEVELS.len() {
+                for (x, y) in [
+                    (0.0, 0.0),
+                    (127.0, 0.0),
+                    (0.0, 127.0),
+                    (127.0, 127.0),
+                    (64.0, 3.0),
+                    (64.0, 64.0),
+                ] {
+                    let mut cam = Camera::new(128, 128, viewport);
+                    cam.set_zoom_index(zoom);
+                    cam.look_at_tile(x, y);
+                    let sides = view_box(&cam, (128, 128), rect);
+                    assert!(!sides.is_empty(), "something of the map is in view");
+                    seen_cut |= sides.len() != 4
+                        || sides
+                            .iter()
+                            .zip(view_corners(&cam, (128, 128)))
+                            .any(|(s, c)| {
+                                let p = rect.from_uv(c.0, c.1);
+                                (s.0 .0 - p.0).abs() > 0.5 || (s.0 .1 - p.1).abs() > 0.5
+                            });
+                    for &(a, b) in &sides {
+                        assert!(
+                            inside(a) && inside(b),
+                            "{viewport:?} z{zoom} {x},{y}: {a:?} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen_cut, "some view reaches past the map's edge");
+    }
+
+    /// With the skin (`docs/look/ui.md`), ground never seen is the
+    /// haze's blue rather than black, the map's edge a bronze line, and the
+    /// rest as without it.
+    #[test]
+    fn the_skins_minimap_is_hazed_and_edged() {
+        let sim = Simulation::new(3, SimConfig::default());
+        let (plain, skinned) = (
+            Minimap::render_for(&sim, Some(0)),
+            Minimap::render_marked_in(&sim, Some(0), &[], true),
+        );
+        let fog = sim.fog(0).unwrap();
+        let (w, h) = (plain.width, plain.height);
+        let mut unseen = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let (a, b) = (
+                    plain.pixels[(y * w + x) as usize],
+                    skinned.pixels[(y * w + x) as usize],
+                );
+                if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                    assert_eq!(b, EDGE);
+                } else if fog.state(x as i32, y as i32) == Visibility::Unexplored {
+                    assert_eq!((a, b), (UNSEEN, UNSEEN_HAZE));
+                    unseen += 1;
+                } else {
+                    assert_eq!(a, b);
+                }
+            }
+        }
+        assert!(unseen > 1000);
     }
 
     /// REQ: GD-FOG-01

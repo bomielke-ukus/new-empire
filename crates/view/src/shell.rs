@@ -320,6 +320,10 @@ pub enum ShellAction {
     ToggleHints,
     /// Settings: where the players' symbols show, a step along.
     PlayerSymbols(i32),
+    /// Settings: the new art on or off, from the next start.
+    ToggleNewArt,
+    /// Settings: the new art's atmosphere on or off, at once.
+    ToggleAtmosphere,
     /// Title and briefing: the campaigns screen.
     Campaigns,
     /// Campaigns: the briefing of a campaign's scenario.
@@ -487,7 +491,7 @@ impl<'a> Sheet<'a> {
     pub(crate) fn new(atlas: &'a Atlas, input: &ShellInput) -> Sheet<'a> {
         let s = input.ui_scale.max(0.5);
         Sheet {
-            p: Painter::new(atlas),
+            p: Painter::scaled(atlas, s),
             buttons: Vec::new(),
             vw: input.viewport.0 / s,
             vh: input.viewport.1 / s,
@@ -501,12 +505,48 @@ impl<'a> Sheet<'a> {
     /// unless a world is drawn behind them.
     pub(crate) fn backdrop(&mut self) {
         if !self.world_behind {
-            self.p.rect(0.0, 0.0, self.vw, self.vh, BLACK, 0);
+            if self.p.skinned() {
+                self.p
+                    .fill(0.0, 0.0, self.vw, self.vh, crate::skin::BACKDROP);
+            } else {
+                self.p.rect(0.0, 0.0, self.vw, self.vh, BLACK, 0);
+            }
+        }
+    }
+
+    /// The backdrop of a screen that is one panel (setup, load, settings,
+    /// the editor's front door): flat as `backdrop` is, but with the new
+    /// look and a world behind it the world is dimmed and darkened
+    /// towards the window's edge, so the panel reads and the screen is
+    /// still in the game's own world.
+    pub(crate) fn backdrop_dim(&mut self) {
+        if !(self.world_behind && self.p.skinned()) {
+            self.backdrop();
+            return;
+        }
+        let (w, h) = (self.vw, self.vh);
+        self.p.fill(0.0, 0.0, w, h, crate::skin::DIM);
+        // Nested bands, each a step darker than the one outside it.
+        let step = (w.min(h) * 0.045).round().max(8.0);
+        for k in 0..10 {
+            let d = step * (k + 1) as f32;
+            if d * 2.0 >= h.min(w) {
+                break;
+            }
+            let v = crate::skin::VIGNETTE;
+            self.p.fill(0.0, 0.0, w, d, v);
+            self.p.fill(0.0, h - d, w, d, v);
+            self.p.fill(0.0, d, d, h - 2.0 * d, v);
+            self.p.fill(w - d, d, d, h - 2.0 * d, v);
         }
     }
 
     /// The framed panel the HUD's overlays use.
     pub(crate) fn panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.p.skinned() {
+            self.p.boxed(x, y, w, h, crate::skin::Style::Panel, true);
+            return;
+        }
         self.p.rect(x, y, w, h, BLACK, 0);
         self.p
             .rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, BROWN_DARK, 0);
@@ -516,8 +556,31 @@ impl<'a> Sheet<'a> {
 
     /// Text centred on a vertical line.
     pub(crate) fn centred(&mut self, cx: f32, y: f32, text: &str, ink: Ink, scale: f32) {
-        let w = font::width(text) as f32 * scale;
+        let w = self.p.measure_ink(text, ink, scale);
         self.p.text_in((cx - w / 2.0).round(), y, text, ink, scale);
+    }
+
+    /// What went wrong, on a warning strip centred in the panel at `x`
+    /// `pw` wide, its text's top at `y + 2`.
+    pub(crate) fn warning(&mut self, x: f32, pw: f32, y: f32, e: &str) {
+        let text = self.p.fit(&e.to_uppercase(), pw - 32.0);
+        let tw = self.p.measure(&text, 1.0).ceil();
+        let ex = (x + (pw - tw) / 2.0).round() - 4.0;
+        if self.p.skinned() {
+            self.p.boxed(
+                ex - 2.0,
+                y - 1.0,
+                tw + 12.0,
+                13.0,
+                crate::skin::Style::Warn,
+                false,
+            );
+            self.p
+                .type_in(ex + 4.0, y + 2.0, &text, crate::skin::Ink::Cream, 1.0);
+        } else {
+            self.p.rect(ex, y, tw + 8.0, 11.0, RED_DARK, 0);
+            self.p.text(ex + 4.0, y + 2.0, &text, false, 1.0);
+        }
     }
 
     /// A button with its label centred, in the `(x, y, w, h)` rectangle.
@@ -549,24 +612,51 @@ impl<'a> Sheet<'a> {
         let hover = self
             .hover
             .is_some_and(|(hx, hy)| hx >= x && hx < x + w && hy >= y && hy < y + h);
-        let (fill, ink) = if !enabled {
-            (GREY_DARK, Ink::White)
-        } else if hover {
-            (TAN, Ink::Black)
-        } else {
-            (BROWN, Ink::Black)
-        };
-        self.p.rect(x, y, w, h, BLACK, 0);
-        self.p.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, fill, 0);
         let label = fit(label, w - 6.0);
-        let lw = font::width(&label) as f32;
-        self.p.text_in(
-            (x + (w - lw) / 2.0).round(),
-            (y + (h - font::GLYPH_H as f32) / 2.0).round(),
-            &label,
-            ink,
-            1.0,
-        );
+        if self.p.skinned() {
+            use crate::skin::Style;
+            let style = if !enabled {
+                Style::Disabled
+            } else if hover {
+                Style::Hover
+            } else {
+                Style::Button
+            };
+            self.p.boxed(x, y, w, h, style, h >= 20.0);
+            if label == "-" || label == "+" {
+                // A step button's sign, drawn: the type's hyphen sits low.
+                self.p
+                    .sign(x + w / 2.0, y + h / 2.0, label == "+", style.ink().rgba());
+            } else {
+                let shown = self.p.fit(&label, w - 6.0);
+                let lw = self.p.measure(&shown, 1.0);
+                self.p.type_in(
+                    (x + (w - lw) / 2.0).round(),
+                    (y + (h - font::GLYPH_H as f32) / 2.0).round(),
+                    &shown,
+                    style.ink(),
+                    1.0,
+                );
+            }
+        } else {
+            let (fill, ink) = if !enabled {
+                (GREY_DARK, Ink::White)
+            } else if hover {
+                (TAN, Ink::Black)
+            } else {
+                (BROWN, Ink::Black)
+            };
+            self.p.rect(x, y, w, h, BLACK, 0);
+            self.p.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, fill, 0);
+            let lw = font::width(&label) as f32;
+            self.p.text_in(
+                (x + (w - lw) / 2.0).round(),
+                (y + (h - font::GLYPH_H as f32) / 2.0).round(),
+                &label,
+                ink,
+                1.0,
+            );
+        }
         if beside && !enabled && !reason.is_empty() {
             self.p
                 .text(x + w + 8.0, y + (h - 7.0) / 2.0, reason, false, 1.0);
@@ -648,13 +738,33 @@ pub fn title(atlas: &Atlas, input: &ShellInput) -> Screen {
     if s.world_behind {
         // Over the diorama the title and the menu stand on a panel, and
         // the line along the bottom on a dark strip, so they read.
+        // Sized by the old font, as always, so the skin's panel covers no
+        // more of the diorama than the old one did; the skin's title is
+        // narrower than this.
         let pw = (font::width(TITLE) as f32 * 4.0).max(MENU_W) + 64.0;
         let bottom = my + 7.0 * (MENU_H + 8.0) + 12.0;
         let px = (cx - pw / 2.0).round();
         s.panel(px, ty - 20.0, pw, bottom - (ty - 20.0));
-        s.p.rect(0.0, s.vh - 30.0, s.vw, 30.0, BLACK, 0);
+        if s.p.skinned() {
+            s.p.boxed(
+                -12.0,
+                s.vh - 30.0,
+                s.vw + 24.0,
+                42.0,
+                crate::skin::Style::Panel,
+                true,
+            );
+        } else {
+            s.p.rect(0.0, s.vh - 30.0, s.vw, 30.0, BLACK, 0);
+        }
     }
-    s.centred(cx, ty, TITLE, Ink::Gold, 4.0);
+    if s.p.skinned() {
+        // The serif's capitals are wider than the old font's: a size down
+        // keeps a margin inside the old panel.
+        s.centred(cx, ty + 1.0, TITLE, Ink::Gold, 3.75);
+    } else {
+        s.centred(cx, ty, TITLE, Ink::Gold, 4.0);
+    }
     s.centred(cx, ty + 40.0, TAGLINE, Ink::White, 1.0);
     let entries = [
         (ShellAction::Campaigns, "CAMPAIGNS", true, ""),
@@ -674,7 +784,7 @@ pub fn title(atlas: &Atlas, input: &ShellInput) -> Screen {
         1.0,
     );
     let version = format!("V{}", env!("CARGO_PKG_VERSION"));
-    let vw = font::width(&version) as f32;
+    let vw = s.p.measure(&version, 1.0);
     s.p.text(s.vw - vw - 8.0, s.vh - 12.0, &version, false, 1.0);
     s.finish(None)
 }
@@ -690,7 +800,7 @@ const PREVIEW_W: f32 = 220.0;
 /// `error` is what the engine's check refused, if anything.
 pub fn setup(atlas: &Atlas, input: &ShellInput, setup: &Setup, error: Option<&str>) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let rows = 3 + setup.opponents.len() + 2;
     let pw = SETUP_W.min(s.vw - 16.0);
     let with_preview = pw >= PREVIEW_MIN_W;
@@ -848,6 +958,15 @@ pub fn setup(atlas: &Atlas, input: &ShellInput, setup: &Setup, error: Option<&st
         let px = x + pw - 16.0 - PREVIEW_W;
         let py = y + 40.0;
         s.p.text(px, py + 4.0, "PREVIEW", false, 1.0);
+        // With the skin, the map lies in a sunken well.
+        s.p.boxed(
+            px - 4.0,
+            py + 12.0,
+            PREVIEW_W + 8.0,
+            PREVIEW_W / 2.0 + 8.0,
+            crate::skin::Style::Trough,
+            false,
+        );
         MinimapRect {
             cx: px + PREVIEW_W / 2.0,
             cy: py + 16.0 + PREVIEW_W / 4.0,
@@ -871,6 +990,14 @@ pub fn setup(atlas: &Atlas, input: &ShellInput, setup: &Setup, error: Option<&st
         )
         .collect();
     let civ_y = y + 40.0 + body_h + 16.0;
+    // The rows can run a row past `body_h` (it counts one fewer than are
+    // drawn), and the line under them then sits on the seed's. With the
+    // skin it is set clear of them; nothing that is clicked moves.
+    let civ_y = if s.p.skinned() {
+        civ_y.max(ry + 4.0)
+    } else {
+        civ_y
+    };
     s.centred(
         x + pw / 2.0,
         civ_y,
@@ -897,11 +1024,7 @@ pub fn setup(atlas: &Atlas, input: &ShellInput, setup: &Setup, error: Option<&st
         1.0,
     );
     if let Some(e) = error {
-        let text = fit(&e.to_uppercase(), pw - 32.0);
-        let tw = font::width(&text) as f32;
-        let ex = (x + (pw - tw) / 2.0).round() - 4.0;
-        s.p.rect(ex, below + 12.0, tw + 8.0, 11.0, RED_DARK, 0);
-        s.p.text(ex + 4.0, below + 14.0, &text, false, 1.0);
+        s.warning(x, pw, below + 12.0, e);
     }
     let by = y + ph - 16.0 - 26.0;
     s.button(
@@ -981,11 +1104,7 @@ fn letters_page(
     };
     s.centred(x + pw / 2.0, ry, note, Ink::White, 1.0);
     if let Some(e) = error {
-        let text = fit(&e.to_uppercase(), pw - 32.0);
-        let tw = font::width(&text) as f32;
-        let ex = (x + (pw - tw) / 2.0).round() - 4.0;
-        s.p.rect(ex, ry + 12.0, tw + 8.0, 11.0, RED_DARK, 0);
-        s.p.text(ex + 4.0, ry + 14.0, &text, false, 1.0);
+        s.warning(x, pw, ry + 12.0, e);
     }
     footer(s, x, y, pw, ph);
 }
@@ -1029,7 +1148,7 @@ pub fn settings_screen(
     error: Option<&str>,
 ) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let rows = 4 + Control::ALL.len();
     // Wide enough for the audio column beside the keys.
     let pw = 800.0_f32.min(s.vw - 16.0);
@@ -1085,7 +1204,31 @@ pub fn settings_screen(
                 "",
             );
         }
-        s.centred(value_x + shift + value_w / 2.0, ty, value, Ink::Gold, 1.0);
+        if s.p.skinned() && matches!(plus.0, ShellAction::Rebind(_)) && plus.2 {
+            // A key is drawn as a key cap, with a name for the ones that
+            // are only a speck of ink: the period, the comma.
+            let text = crate::hud::key_cap_text(value);
+            let w = (s.p.measure_in(&text, crate::skin::Ink::Cream, 1.0) + 12.0).max(22.0);
+            let cx = value_x + shift + value_w / 2.0;
+            s.p.boxed(
+                (cx - w / 2.0).round(),
+                ry + (ROW_H - 13.0) / 2.0,
+                w.round(),
+                13.0,
+                crate::skin::Style::Trough,
+                false,
+            );
+            let tw = s.p.measure_in(&text, crate::skin::Ink::Cream, 1.0);
+            s.p.type_in(
+                (cx - tw / 2.0).round(),
+                ty,
+                &text,
+                crate::skin::Ink::Cream,
+                1.0,
+            );
+        } else {
+            s.centred(value_x + shift + value_w / 2.0, ty, value, Ink::Gold, 1.0);
+        }
         let (pw_, label_) = if plus.1.len() > 1 {
             (70.0, plus.1)
         } else {
@@ -1132,7 +1275,7 @@ pub fn settings_screen(
         (ShellAction::ToggleHints, "+", true),
     );
     // Whose a unit is, by shape as well as colour (`GD-A11Y-03`).
-    row(
+    ay = row(
         &mut s,
         ay,
         audio,
@@ -1141,6 +1284,37 @@ pub fn settings_screen(
         (ShellAction::PlayerSymbols(-1), "-"),
         (ShellAction::PlayerSymbols(1), "+", true),
     );
+    // The colour sets (`docs/look/colour-sets.md`): the atlas is built
+    // once, at the start, so a change waits for the next.
+    ay = row(
+        &mut s,
+        ay,
+        audio,
+        "NEW ART",
+        if settings.new_art { "ON" } else { "OFF" },
+        (ShellAction::ToggleNewArt, "-"),
+        (ShellAction::ToggleNewArt, "+", true),
+    );
+    s.p.text(
+        label_x + audio.0,
+        ay + (ROW_H - 7.0) / 2.0 - 1.0,
+        "FROM THE NEXT START",
+        false,
+        1.0,
+    );
+    // The new art's atmosphere (`docs/look/atmosphere.md`), off for a slow
+    // machine: only with the new art, which it belongs to.
+    if settings.new_art {
+        row(
+            &mut s,
+            ay + ROW_H,
+            audio,
+            "ATMOSPHERE",
+            if settings.atmosphere { "ON" } else { "OFF" },
+            (ShellAction::ToggleAtmosphere, "-"),
+            (ShellAction::ToggleAtmosphere, "+", true),
+        );
+    }
     ry = row(
         &mut s,
         ry,
@@ -1198,11 +1372,7 @@ pub fn settings_screen(
     };
     s.centred(x + pw / 2.0, ry + 4.0, note, Ink::White, 1.0);
     if let Some(e) = error {
-        let text = fit(&e.to_uppercase(), pw - 32.0);
-        let tw = font::width(&text) as f32;
-        let ex = (x + (pw - tw) / 2.0).round() - 4.0;
-        s.p.rect(ex, ry + 16.0, tw + 8.0, 11.0, RED_DARK, 0);
-        s.p.text(ex + 4.0, ry + 18.0, &text, false, 1.0);
+        s.warning(x, pw, ry + 16.0, e);
     }
     footer(&mut s, x, y, pw, ph);
     s.finish(None)
@@ -1280,7 +1450,7 @@ pub fn load_screen(
     watch: bool,
 ) -> Screen {
     let mut s = Sheet::new(atlas, input);
-    s.backdrop();
+    s.backdrop_dim();
     let shown = rows.len().clamp(1, LOAD_ROWS);
     let (row_h, gap) = (24.0, 4.0);
     let pw = 640.0_f32.min(s.vw - 16.0);
@@ -1332,11 +1502,7 @@ pub fn load_screen(
         );
     }
     if let Some(e) = error {
-        let text = fit(&e.to_uppercase(), pw - 32.0);
-        let tw = font::width(&text) as f32;
-        let ex = (x + (pw - tw) / 2.0).round() - 4.0;
-        s.p.rect(ex, ry + 14.0, tw + 8.0, 11.0, RED_DARK, 0);
-        s.p.text(ex + 4.0, ry + 16.0, &text, false, 1.0);
+        s.warning(x, pw, ry + 14.0, e);
     }
     let by = y + ph - 16.0 - 26.0;
     s.button(
@@ -1515,7 +1681,7 @@ pub fn campaigns_screen(
                 false,
             );
             if !sc.open {
-                let lw = font::width("LOCKED") as f32;
+                let lw = s.p.measure("LOCKED", 1.0);
                 s.p.text_in(
                     x + 32.0 + bw - lw - 8.0,
                     (ly + (SCENARIO_H - font::GLYPH_H as f32) / 2.0).round(),
@@ -1984,7 +2150,11 @@ mod tests {
     #[test]
     fn the_settings_screen_lists_every_control_with_its_key() {
         let atlas = Atlas::placeholder();
-        let mut settings = Settings::default();
+        // With the new art turned off: it is on out of the box.
+        let mut settings = Settings {
+            new_art: false,
+            ..Settings::default()
+        };
         let plain = settings_screen(&atlas, &input(), &settings, SettingsPage::Keys, None, None);
         assert!(find(&plain, ShellAction::SettingScale(-1)).enabled);
         assert!(find(&plain, ShellAction::SettingScale(1)).enabled);
@@ -1998,6 +2168,20 @@ mod tests {
         // GD-A11Y-03: where the players' symbols show.
         assert!(find(&plain, ShellAction::PlayerSymbols(-1)).enabled);
         assert!(find(&plain, ShellAction::PlayerSymbols(1)).enabled);
+        // The new art, from the next start.
+        assert!(find(&plain, ShellAction::ToggleNewArt).enabled);
+        // The atmosphere belongs to the new art: its row only with it.
+        assert!(!plain
+            .buttons
+            .iter()
+            .any(|b| b.action == ShellAction::ToggleAtmosphere));
+        let look = Settings {
+            new_art: true,
+            ..Settings::default()
+        };
+        let with = settings_screen(&atlas, &input(), &look, SettingsPage::Keys, None, None);
+        assert!(find(&with, ShellAction::ToggleAtmosphere).enabled);
+        assert!(inside(&with, &input()));
         for c in Control::ALL {
             assert!(find(&plain, ShellAction::Rebind(c)).enabled, "{c:?}");
         }

@@ -153,12 +153,12 @@ impl PaletteSpec {
 
         // Player one's ramp stands in for the reserved indices, so an
         // unremapped sprite is still legible rather than black.
-        for offset in 0..PLAYER_RAMP_LEN {
+        for (offset, &step) in players[0].1.iter().enumerate() {
             let i = PLAYER_RAMP_START as usize + offset;
             if let Some(claimed) = &owner[i] {
                 return Err(format!("player index {i} is also claimed by '{claimed}'"));
             }
-            entries[i] = players[0].1[offset];
+            entries[i] = step;
             owner[i] = Some("player".to_string());
         }
 

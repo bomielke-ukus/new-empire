@@ -11,7 +11,22 @@ use sim::{kinds, EntityId, Event, KindId, Replay, ReplayError, Simulation, Task,
 
 use crate::hud::{BOTTOM_PANEL, TOP_BAR};
 use crate::minimap::Mark;
+use crate::sprites::CombatFx;
 use crate::{fog, fx_to_f32, iso, palette, Atlas, Camera, Scene, SpriteInstance};
+
+/// The effect a puff at tile position `pos` is drawn with: a splash over
+/// water, shallow or deep, otherwise the dust (also when the new art has
+/// no splash).
+fn puff_fx(atlas: &Atlas, map: &sim::TileMap, pos: (f32, f32)) -> CombatFx {
+    let water = map
+        .terrain(pos.0.floor() as i32, pos.1.floor() as i32)
+        .is_water();
+    if water && atlas.combat_fx_frames(CombatFx::Splash) > 0 {
+        CombatFx::Splash
+    } else {
+        CombatFx::Dust
+    }
+}
 
 /// The spark lasts this long: 200 ms.
 const HIT_TICKS: u64 = 4;
@@ -291,6 +306,13 @@ impl CombatFeedback {
             }
             let (x, y) = tile(hit.pos);
             let (gx, gy) = ground((x, y));
+            // With the new art, its own burst (`docs/look/atmosphere.md`).
+            if let Some(f) = atlas.combat_fx(CombatFx::Spark, age as u32) {
+                let mut s = crate::scene::overlay(f, gx, gy - 24.0, 0, x + y + 0.8, u32::MAX);
+                s.light = fog::VISIBLE;
+                scene.sprites.push(s);
+                continue;
+            }
             let radius = 3.0 + age as f32;
             for (dx, dy) in [(radius, 0.0), (-radius, 0.0), (0.0, radius), (0.0, -radius)] {
                 mote(
@@ -324,6 +346,42 @@ impl CombatFeedback {
             let (gx, gy) = ground(p.pos);
             let (sx, sy) = iso::direction(p.dir.0, p.dir.1);
             let depth = p.pos.0 + p.pos.1 + 0.9;
+            // With the new art, puffs of dust (`docs/look/atmosphere.md`):
+            // the frames played over the puff's life, a ring of them for a
+            // building, wider with its footprint; over water a splash.
+            let fx = puff_fx(atlas, map, p.pos);
+            let wet = fx == CombatFx::Splash;
+            let frames = atlas.combat_fx_frames(fx);
+            if frames > 0 {
+                let index = (t * frames as f32) as u32;
+                let Some(f) = atlas.combat_fx(fx, index) else {
+                    continue;
+                };
+                let mut puff = |x: f32, y: f32, scale: f32| {
+                    let mut s = crate::scene::overlay(f, x, y, 0, depth, u32::MAX);
+                    let (cx, by) = (s.x + s.w * 0.5, s.y + s.h);
+                    s.w = (s.w * scale).round();
+                    s.h = (s.h * scale).round();
+                    s.x = (cx - s.w * 0.5).round();
+                    s.y = (by - s.h).round();
+                    scene.sprites.push(s);
+                };
+                match p.kind {
+                    PuffKind::Kill => puff(gx + sx * 6.0, gy + sy * 6.0, 1.0),
+                    PuffKind::Hammer => puff(gx, gy - 6.0, 0.6),
+                    // A stone in the sea: one splash.
+                    PuffKind::Collapse(1) if wet => puff(gx, gy, 1.2),
+                    PuffKind::Collapse(fp) => {
+                        let r = f32::from(fp) * 16.0;
+                        let scale = if wet { 1.0 } else { 1.6 };
+                        for k in 0..6 {
+                            let a = k as f32 / 6.0 * std::f32::consts::TAU;
+                            puff(gx + a.cos() * r, gy + a.sin() * r * 0.5, scale);
+                        }
+                    }
+                }
+                continue;
+            }
             match p.kind {
                 PuffKind::Kill => {
                     for k in 0..5 {
@@ -367,12 +425,20 @@ impl CombatFeedback {
             if age >= FALL_TICKS || !visible(f.pos) {
                 continue;
             }
-            let Some((frame, _)) = atlas.frame(f.kind, 0) else {
+            // The look it stood in, where it stood (`Atlas::tree_look`).
+            let (tx, ty) = (f.pos.0.floor() as i32, f.pos.1.floor() as i32);
+            let look = if f.kind == kinds::TREE {
+                atlas.tree_look(tx, ty)
+            } else {
+                f.kind
+            };
+            let Some((frame, _)) = atlas.frame(look, 0) else {
                 continue;
             };
             let t = age as f32 / FALL_TICKS as f32;
             let keep = 1.0 - 0.9 * t * t;
-            let (gx, gy) = ground(f.pos);
+            let (ox, oy) = atlas.tree_offset(tx, ty);
+            let (gx, gy) = ground((f.pos.0 + ox, f.pos.1 + oy));
             let (ax, ay) = frame.draw_anchor();
             let (w0, h0) = (frame.draw_w(), frame.draw_h());
             let (sx, _) = iso::direction(f.dir.0, f.dir.1);
@@ -389,7 +455,7 @@ impl CombatFeedback {
                 vh: frame.h,
                 row: 0,
                 flip: false,
-                depth: f.pos.0 + f.pos.1 + 0.5,
+                depth: f.pos.0 + ox + f.pos.1 + oy + 0.5,
                 slot: u32::MAX,
                 screen: false,
                 light: fog::VISIBLE,
@@ -627,6 +693,47 @@ mod tests {
             .map(|s| w.id_at(s))
             .last()
             .unwrap()
+    }
+
+    /// What lands on water splashes and what lands on land raises dust
+    /// (`docs/look/atmosphere.md`): shallow and deep alike, by the tile
+    /// under the puff; with no splash set loaded the dust stands in; the
+    /// splash set is registered in the combat sets and found by the atlas.
+    #[test]
+    fn a_puff_over_water_is_a_splash_and_over_land_dust() {
+        use crate::sheets::{fixture, Sheet};
+        use crate::sprites::{fx_id_for_set, FX_COMBAT, FX_COMBAT_SETS};
+        use sim::Terrain;
+        let dir = fixture::scratch("feedback-splash");
+        let load = |names: &[&str]| {
+            let sheets: Vec<Sheet> = names
+                .iter()
+                .map(|n| Sheet::load(&fixture::write_fx(&dir, n, 6)).unwrap())
+                .collect();
+            Atlas::with_sheets(&sheets)
+        };
+        let atlas = load(&["fx_dust", "fx_splash"]);
+        let mut map = sim::TileMap::new(16, 16);
+        map.set_terrain(3, 3, Terrain::ShallowWater);
+        map.set_terrain(5, 5, Terrain::DeepWater);
+        assert_eq!(puff_fx(&atlas, &map, (3.5, 3.5)), CombatFx::Splash);
+        assert_eq!(puff_fx(&atlas, &map, (5.2, 5.9)), CombatFx::Splash);
+        assert_eq!(puff_fx(&atlas, &map, (4.5, 4.5)), CombatFx::Dust);
+        assert!(atlas.combat_fx(CombatFx::Splash, 0).is_some());
+        assert_eq!(atlas.combat_fx_frames(CombatFx::Splash), 6);
+        // No splash loaded: the dust, on water as on land.
+        let dusty = load(&["fx_dust"]);
+        assert_eq!(puff_fx(&dusty, &map, (3.5, 3.5)), CombatFx::Dust);
+        // Registered, and filed under its own id.
+        let at = FX_COMBAT_SETS
+            .iter()
+            .position(|&n| n == "fx_splash")
+            .unwrap();
+        assert_eq!(at, CombatFx::Splash as usize);
+        assert_eq!(
+            fx_id_for_set("fx_splash"),
+            Some(FX_COMBAT + at as sim::entity::KindId)
+        );
     }
 
     fn scene(sim: &Simulation, atlas: &Atlas) -> Scene {

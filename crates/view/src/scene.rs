@@ -55,7 +55,12 @@ pub struct SpriteInstance {
     pub uw: u16,
     /// Atlas rectangle, px.
     pub vh: u16,
-    /// Palette row (0 neutral, 1..=8 players).
+    /// Palette row (0 neutral, 1..=8 players) in the low four bits; above
+    /// them, how far the sprite is faded, in steps of 1/20 of its opacity
+    /// (a decaying corpse drawn from its death's last frame,
+    /// [`sprites::Atlas::decay_look`]): 0, as almost everything is, is not
+    /// at all. Read with [`SpriteInstance::palette_row`] and
+    /// [`SpriteInstance::opacity`].
     pub row: u8,
     /// Mirror horizontally.
     pub flip: bool,
@@ -70,12 +75,45 @@ pub struct SpriteInstance {
     pub light: u8,
 }
 
+impl SpriteInstance {
+    /// The palette row it is drawn in.
+    pub fn palette_row(&self) -> u8 {
+        self.row & 0x0F
+    }
+
+    /// How opaque it is drawn, 0 to 1: its pixels' alpha is multiplied by
+    /// this.
+    pub fn opacity(&self) -> f32 {
+        1.0 - f32::from(self.row >> 4) / f32::from(sprites::DECAY_FADE_STEPS)
+    }
+
+    /// Fades it `steps` twentieths of its opacity (at most 15).
+    pub fn fade(&mut self, steps: u8) {
+        self.row = self.row & 0x0F | steps.min(15) << 4;
+    }
+}
+
 /// The architecture `p` builds in (`docs/02` §11), by
 /// [`sprites::arch_index`]: the first set's when the match named no
 /// civilization.
 fn arch_of(sim: &Simulation, p: sim::PlayerId) -> u8 {
     sim.civ(p)
         .map_or(0, |c| sprites::arch_index(c.info().architecture))
+}
+
+/// The age and architecture of player `p`: the pair the world's buildings
+/// of theirs are looked up by (`Atlas::variant`), and the HUD's pictures.
+pub(crate) fn look_of(sim: &Simulation, p: sim::PlayerId) -> (u8, u8) {
+    (
+        sim.player(p).map_or(0, |pl| pl.age.index() as u8),
+        arch_of(sim, p),
+    )
+}
+
+/// The construction stage (0 to 2) a site `done` of `total` work along
+/// shows (`docs/03` §6.2).
+pub(crate) fn site_stage(done: u32, total: u32) -> u8 {
+    (done / (total / 3).max(1)).min(2) as u8
 }
 
 /// A building the player is about to place.
@@ -117,6 +155,10 @@ pub struct SceneOptions<'a> {
     pub viewer: Option<u8>,
     /// Where the players' symbols are drawn (`GD-A11Y-03`).
     pub symbols: PlayerSymbols,
+    /// The renderers' clock, seconds ([`crate::ground::wrap_time`]): the
+    /// time the water drifts by, which the smoke, fire and flags at the
+    /// buildings' attachment points loop by too. 0 in tools and tests.
+    pub time: f32,
 }
 
 /// A frame's worth of sprites, sorted back to front.
@@ -126,6 +168,9 @@ pub struct Scene {
     pub sprites: Vec<SpriteInstance>,
     /// Screen-space sprites (the HUD), drawn after the world in order.
     pub ui: Vec<SpriteInstance>,
+    /// Screen-space sprites drawn after the minimap, over it: the
+    /// camera's view box (`docs/look/ui.md`).
+    pub over: Vec<SpriteInstance>,
 }
 
 impl Scene {
@@ -174,6 +219,7 @@ impl Scene {
             sweep,
             viewer,
             symbols,
+            time,
         } = *opts;
         let world = sim.world();
         let map = sim.map();
@@ -218,15 +264,18 @@ impl Scene {
             }
             // A site rises in three stages (`docs/03` §6.2): pegs, then the
             // building's lower half, then most of it, then the building.
-            let stage = world.construction[i].map(|done| {
-                let total = info.build_work().max(1);
-                (done / (total / 3).max(1)).min(2)
-            });
+            let stage =
+                world.construction[i].map(|done| site_stage(done, info.build_work().max(1)) as u32);
             // Buildings and villagers wear their owner's age.
             let age = sim
                 .player(world.owner[i])
                 .map_or(0, |p| p.age.index() as u8);
             let look = atlas.variant(kind, age, arch_of(sim, world.owner[i]));
+            // A tree wears one of the tree's looks, by its tile, and stands
+            // a little off the tile's centre (nothing, with no other looks).
+            let tree_tile = (kind == kinds::TREE)
+                .then(|| sim::nav::anchor_tile(world.pos[i], info.footprint as i32));
+            let look = tree_tile.map_or(look, |(x, y)| atlas.tree_look(x, y));
             // What the unit is doing decides which animation plays; the clock
             // is game time plus a per-slot phase so a crowd does not march in
             // lockstep. Presentation only: nothing here feeds the simulation.
@@ -338,6 +387,13 @@ impl Scene {
                 }
                 _ => (fx_to_f32(cur.x), fx_to_f32(cur.y)),
             };
+            let (px, py) = match tree_tile {
+                Some((x, y)) => {
+                    let (ox, oy) = atlas.tree_offset(x, y);
+                    (px + ox, py + oy)
+                }
+                None => (px, py),
+            };
             let h = iso::ground_height(map, px, py);
             let (gx, gy) = iso::project(px, py, h);
             let (ax, ay) = frame.draw_anchor();
@@ -408,8 +464,34 @@ impl Scene {
                 sprite.h = (full * keep).round();
                 sprite.y += full - sprite.h;
             }
+            // A corpse whose set has no decay frames: the death's last
+            // frame, fading and sinking as the frames would have.
+            if anim == Anim::Decay && world.dying[i] > 0 {
+                if let Some(d) = atlas.decay_look(look, time_ms) {
+                    sprite.fade(d.fade);
+                    sink(&mut sprite, frame, d.sink / frame.draw_h().max(1.0));
+                }
+            }
             let top = sprite.y;
             sprites.push(sprite);
+            // With the new art, dust kicked up behind a horse or a chariot
+            // on the move (`docs/look/atmosphere.md`, "Life"): a puff every
+            // so often, by the clock and the slot.
+            if info.class == kinds::Class::Cavalry && anim == Anim::Walk && world.dying[i] == 0 {
+                push_hoof_dust(
+                    atlas,
+                    (px, py),
+                    world.facing[i],
+                    map,
+                    time_ms,
+                    depth,
+                    &mut sprites,
+                );
+            }
+            // A colour wall's or gate's shadow lies under the wall's pieces.
+            if (kinds::is_wall(kind) || kind == kinds::GATE) && standing {
+                push_shadow(atlas, frame, (gx, gy), row, depth, i as u32, &mut sprites);
+            }
             // Whose it is, by shape as well as colour (`GD-A11Y-03`): over
             // the selection, or over every unit and building but the walls.
             let marked = match symbols {
@@ -446,6 +528,22 @@ impl Scene {
                     }
                 }
             }
+            // Smoke from its hearths, its flags, and fire where it is hurt.
+            if standing && !info.mobile {
+                let hurt = fx_to_f32(world.health[i])
+                    / sim.max_health_of(world.owner[i], kind).max(1) as f32;
+                push_effects(
+                    atlas,
+                    look,
+                    (gx, gy),
+                    tile,
+                    hurt,
+                    row,
+                    depth,
+                    time,
+                    &mut sprites,
+                );
+            }
             // A wall reaches for the walls beside it.
             if kinds::is_wall(kind) && standing {
                 push_arms(
@@ -467,7 +565,11 @@ impl Scene {
             for ((x, y), m) in f.memories() {
                 let info = kinds::info(m.kind);
                 let fp = info.footprint.max(1) as i32;
-                let look = atlas.variant(m.kind, m.age, arch_of(sim, m.owner));
+                let look = if m.kind == kinds::TREE {
+                    atlas.tree_look(x, y)
+                } else {
+                    atlas.variant(m.kind, m.age, arch_of(sim, m.owner))
+                };
                 let at = piece_of(m.owner);
                 let gate = (m.kind == kinds::GATE && !m.site)
                     .then(|| atlas.gate_frame(look, walls::gate_line((x, y), &at), false))
@@ -484,6 +586,12 @@ impl Scene {
                 };
                 let centre = sim::nav::building_centre(x, y, fp);
                 let (cx, cy) = (fx_to_f32(centre.x), fx_to_f32(centre.y));
+                let (cx, cy) = if m.kind == kinds::TREE {
+                    let (ox, oy) = atlas.tree_offset(x, y);
+                    (cx + ox, cy + oy)
+                } else {
+                    (cx, cy)
+                };
                 let h = iso::ground_height(map, cx, cy);
                 let (gx, gy) = iso::project(cx, cy, h);
                 let depth = cx + cy + (fp as f32 - 1.0) * 0.5;
@@ -497,6 +605,14 @@ impl Scene {
                 );
                 s.light = fog::EXPLORED;
                 sprites.push(s);
+                if (kinds::is_wall(m.kind) || m.kind == kinds::GATE) && !m.site {
+                    let row = palette::row_for_owner(m.owner);
+                    let from = sprites.len();
+                    push_shadow(atlas, frame, (gx, gy), row, depth, u32::MAX, &mut sprites);
+                    for shadow in &mut sprites[from..] {
+                        shadow.light = fog::EXPLORED;
+                    }
+                }
                 if kinds::is_wall(m.kind) && !m.site {
                     let from = sprites.len();
                     push_arms(
@@ -520,9 +636,14 @@ impl Scene {
             if fog.is_some_and(|f| !f.visible(p.pos.x.floor(), p.pos.y.floor())) {
                 continue;
             }
-            // A stone is a stone whichever way it flies, and it flies high.
+            // A stone is a stone whichever way it flies, and it flies high:
+            // with the new art, tumbling (`docs/look/atmosphere.md`).
             if !p.blast.is_zero() {
-                if let Some(stone) = atlas.stone() {
+                let tumble = (sim.tick() as u32).wrapping_add(p.pos.x.raw() as u32 >> 12);
+                if let Some(stone) = atlas
+                    .combat_fx(sprites::CombatFx::Stone, tumble)
+                    .or_else(|| atlas.stone())
+                {
                     let (x, y) = (fx_to_f32(p.pos.x), fx_to_f32(p.pos.y));
                     let (gx, gy) = iso::project(x, y, iso::ground_height(map, x, y));
                     sprites.push(overlay(stone, gx, gy - 32.0, 0, x + y + 0.75, u32::MAX));
@@ -530,7 +651,12 @@ impl Scene {
                 continue;
             }
             let facing = (p.aim - p.pos).angle().facing8();
-            if let Some((arrow, flip)) = atlas.arrow(facing) {
+            // With the new art its own arrow, a frame a facing.
+            let arrow = atlas
+                .combat_fx(sprites::CombatFx::Arrow, u32::from(facing))
+                .map(|f| (f, false))
+                .or_else(|| atlas.arrow(facing));
+            if let Some((arrow, flip)) = arrow {
                 let (x, y) = (fx_to_f32(p.pos.x), fx_to_f32(p.pos.y));
                 let h = iso::ground_height(map, x, y);
                 let (gx, gy) = iso::project(x, y, h);
@@ -586,6 +712,15 @@ impl Scene {
                     .flatten();
                 if let Some(frame) = gate.or_else(|| atlas.frame(look, 0).map(|(f, _)| f)) {
                     sprites.push(overlay(frame, gx, gy, g.row, depth + 0.5, u32::MAX));
+                    push_shadow(
+                        atlas,
+                        frame,
+                        (gx, gy),
+                        g.row,
+                        depth + 0.5,
+                        u32::MAX,
+                        &mut sprites,
+                    );
                 }
                 if kinds::is_wall(g.kind) {
                     push_arms(
@@ -605,13 +740,117 @@ impl Scene {
                 }
             }
         }
+        push_birds(sim, atlas, fog, time, &mut sprites);
         carried_relics(sim, atlas, fog, viewer, prev, alpha, &mut sprites);
         waypoint_marks(sim, atlas, selected, &mut sprites);
         sprites.sort_by(|a, b| a.depth.total_cmp(&b.depth).then(a.slot.cmp(&b.slot)));
         Scene {
             sprites,
             ui: Vec::new(),
+            over: Vec::new(),
         }
+    }
+}
+
+/// Milliseconds a puff of hoof dust is apart from the next, at most.
+const HOOF_DUST_MS: u32 = 560;
+
+/// A puff of dust behind a mounted unit at world `pos` facing `facing`,
+/// `time_ms` into its walk, if the new art's dust is loaded: one puff
+/// every [`HOOF_DUST_MS`], playing its frames and then gone.
+fn push_hoof_dust(
+    atlas: &Atlas,
+    pos: (f32, f32),
+    facing: u8,
+    map: &sim::TileMap,
+    time_ms: u32,
+    depth: f32,
+    sprites: &mut Vec<SpriteInstance>,
+) {
+    let frames = atlas.combat_fx_frames(sprites::CombatFx::Dust);
+    let Some(info) = atlas.anim_info(
+        sprites::FX_COMBAT + sprites::CombatFx::Dust as sim::entity::KindId,
+        Anim::Idle,
+    ) else {
+        return;
+    };
+    let index = (time_ms % HOOF_DUST_MS) / info.frame_ms.max(1);
+    if frames == 0 || index >= frames {
+        return;
+    }
+    let Some(frame) = atlas.combat_fx(sprites::CombatFx::Dust, index) else {
+        return;
+    };
+    // Behind it: against the way it faces, a third of a tile.
+    let a = f32::from(facing & 7) * std::f32::consts::FRAC_PI_4;
+    let (x, y) = (pos.0 - a.cos() * 0.35, pos.1 - a.sin() * 0.35);
+    let (gx, gy) = iso::project(x, y, iso::ground_height(map, x, y));
+    sprites.push(overlay(frame, gx, gy, 0, depth - 0.02, u32::MAX));
+}
+
+/// How long a flock's crossing takes, of every [`FLOCK_CYCLE`] seconds.
+const FLOCK_FLIGHT: f32 = 40.0;
+/// A flock crosses once in this many seconds; divides the clock's period.
+const FLOCK_CYCLE: f32 = 128.0;
+/// Tiles of map to a flock.
+const FLOCK_AREA: i32 = 48 * 48;
+/// How high the birds fly over the ground, world-screen px at 1x.
+const FLOCK_HEIGHT: f32 = 150.0;
+
+/// A few flocks of birds crossing the map now and then, with the new art
+/// (`docs/look/atmosphere.md`, "Life"): where and when from the map's
+/// seed and the renderers' clock alone, flying up and to the right across
+/// the screen, and drawn only where the ground under them is in sight.
+fn push_birds(
+    sim: &Simulation,
+    atlas: &Atlas,
+    fog: Option<&sim::Fog>,
+    time: f32,
+    sprites: &mut Vec<SpriteInstance>,
+) {
+    let frames = atlas.combat_fx_frames(sprites::CombatFx::Birds);
+    if frames == 0 {
+        return;
+    }
+    let map = sim.map();
+    let flocks = (map.width() * map.height() / FLOCK_AREA).max(1);
+    let seed = sim.seed() as u32;
+    for k in 0..flocks {
+        let h = sprites::tile_hash(k, seed as i32, 0xB1_4D5);
+        let phase = (h % 1000) as f32 / 1000.0 * FLOCK_CYCLE;
+        let t = (time + phase).rem_euclid(FLOCK_CYCLE);
+        if t >= FLOCK_FLIGHT {
+            continue;
+        }
+        let cx = (h >> 10 & 0x3FF) as f32 / 1024.0 * map.width() as f32;
+        let cy = (h >> 20 & 0x3FF) as f32 / 1024.0 * map.height() as f32;
+        // Facing 7 (+x, -y), two tiles a second, centred on (cx, cy)
+        // halfway through.
+        let along = (t - FLOCK_FLIGHT * 0.5) * 2.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let (x, y) = (cx + along, cy - along);
+        // In sight both under them and where they show on screen, a
+        // flight's height up the screen from it.
+        let (gx, gy) = iso::project(x, y, iso::ground_height(map, x, y));
+        let (ux, uy) = iso::unproject(gx, gy - FLOCK_HEIGHT);
+        let seen = |x: f32, y: f32| {
+            let (tx, ty) = (x.floor() as i32, y.floor() as i32);
+            map.in_bounds(tx, ty) && fog.is_none_or(|f| f.visible(tx, ty))
+        };
+        if !seen(x, y) || !seen(ux, uy) {
+            continue;
+        }
+        let beat = (t * 1000.0) as u32 / 90 + k as u32;
+        let Some(frame) = atlas.combat_fx(sprites::CombatFx::Birds, beat) else {
+            continue;
+        };
+        sprites.push(overlay(
+            frame,
+            gx,
+            gy - FLOCK_HEIGHT,
+            0,
+            SYMBOL_DEPTH * 2.0,
+            u32::MAX,
+        ));
     }
 }
 
@@ -863,7 +1102,127 @@ fn push_arms(
         }
         if let Some(arm) = atlas.wall_arm(look, k as u8) {
             sprites.push(overlay(arm, gx, gy, row, depth + walls::arm_depth(k), slot));
+            push_shadow(atlas, arm, (gx, gy), row, depth, slot, sprites);
         }
+    }
+}
+
+/// How far in front of its building an effect is drawn: over the building
+/// and under whatever stands nearer.
+pub const FX_DEPTH: f32 = 0.03;
+
+/// Health, as a share of the most, below which a building burns at its
+/// fire points: one small fire below the first, two below the second,
+/// every point below the third with the first two large, and every one
+/// large below the last.
+pub const BURNS_BELOW: [f32; 4] = [0.66, 0.5, 0.33, 0.15];
+
+/// The effects to draw at a standing building's fire points at `health`
+/// (its share of its most): one per fire point that burns, in order, large
+/// or not.
+pub fn fires(points: usize, health: f32) -> Vec<bool> {
+    let [one, two, all, blaze] = BURNS_BELOW;
+    let (n, large) = if health < blaze {
+        (points, points)
+    } else if health < all {
+        (points, 2)
+    } else if health < two {
+        (2, 0)
+    } else if health < one {
+        (1, 0)
+    } else {
+        (0, 0)
+    };
+    (0..n.min(points)).map(|k| k < large).collect()
+}
+
+/// The smoke, flags and fires of a standing building drawn in `look` with
+/// its ground point at `(gx, gy)` (`docs/look/buildings.md`, "Smoke, flags
+/// and fire"): each effect's frame at the attachment point, from the
+/// renderers' clock `time` (seconds) plus a phase by a hash of the
+/// building's tile and the point, so no two chimneys puff in step; drawn
+/// just in front of the building, never picked. A look without
+/// attachment points (every one with the new art off) draws none.
+#[allow(clippy::too_many_arguments)]
+fn push_effects(
+    atlas: &Atlas,
+    look: sim::KindId,
+    (gx, gy): (f32, f32),
+    tile: (i32, i32),
+    health: f32,
+    row: u8,
+    depth: f32,
+    time: f32,
+    sprites: &mut Vec<SpriteInstance>,
+) {
+    use crate::sheets::AttachKind;
+    use sprites::Effect;
+    let points = atlas.attachments(look);
+    if points.is_empty() {
+        return;
+    }
+    let fire_points = points.iter().filter(|p| p.kind == AttachKind::Fire).count();
+    let burning = fires(fire_points, health);
+    let clock = (time.max(0.0) * 1000.0) as u32;
+    let mut nth_fire = 0;
+    for (k, p) in points.iter().enumerate() {
+        let (effect, owner_row) = match p.kind {
+            AttachKind::Smoke => (Effect::Smoke, 0),
+            AttachKind::SmokeDark => (Effect::SmokeDark, 0),
+            AttachKind::Flag => (Effect::Flag, row),
+            AttachKind::Fire => {
+                let n = nth_fire;
+                nth_fire += 1;
+                match burning.get(n) {
+                    Some(&true) => (Effect::FireLarge, 0),
+                    Some(&false) => (Effect::FireSmall, 0),
+                    None => continue,
+                }
+            }
+        };
+        let phase = sprites::tile_hash(tile.0, tile.1, 0xF0 + k as u32) % 60_000;
+        let Some(frame) = atlas.effect(effect, clock.wrapping_add(phase)) else {
+            continue;
+        };
+        sprites.push(overlay(
+            frame,
+            gx + p.dx,
+            gy + p.dy,
+            owner_row,
+            depth + FX_DEPTH + k as f32 * 0.001,
+            u32::MAX,
+        ));
+    }
+}
+
+/// How far behind its wall piece a colour wall's shadow is drawn
+/// ([`Atlas::shadow_of`]): behind the pieces of the tile behind it (its
+/// post at 1, the arm reaching back from it at 1.25) and in front of the
+/// ground and what lies on it further back, so a post's shadow falling
+/// along the wall darkens the ground under its neighbour's arm, not the
+/// arm.
+pub const WALL_SHADOW_DEPTH: f32 = 1.4;
+
+/// The shadow of a wall piece drawn with `frame` at `depth`, if it casts
+/// one apart (a colour wall or gate), anchored as the piece is.
+fn push_shadow(
+    atlas: &Atlas,
+    frame: &crate::sprites::Frame,
+    (gx, gy): (f32, f32),
+    row: u8,
+    depth: f32,
+    slot: u32,
+    sprites: &mut Vec<SpriteInstance>,
+) {
+    if let Some(shadow) = atlas.shadow_of(frame) {
+        sprites.push(overlay(
+            shadow,
+            gx,
+            gy,
+            row,
+            depth - WALL_SHADOW_DEPTH,
+            slot,
+        ));
     }
 }
 
@@ -1639,11 +1998,19 @@ mod tests {
     /// the wood carried home on the walk back.
     #[test]
     fn a_villager_chops_and_carries_the_wood_home() {
-        use sim::{Command, CommandKind};
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/sprites");
-        let (sheets, errors) = crate::sheets::load_all(&dir);
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (mut sheets, errors) = crate::sheets::load_all(&root.join("assets/sprites"));
         assert!(errors.is_empty(), "{errors:?}");
-        let atlas = Atlas::with_sheets(&sheets);
+        chops_then_carries(&Atlas::with_sheets(&sheets), false);
+        // The new art's villager (`docs/look/units.md`) does the same from
+        // its colour set.
+        let path = root.join("assets/look/villager/villager.ron");
+        sheets.push(crate::sheets::Sheet::load(&path).unwrap());
+        chops_then_carries(&Atlas::with_sheets(&sheets), true);
+    }
+
+    fn chops_then_carries(atlas: &Atlas, colour: bool) {
+        use sim::{Command, CommandKind};
         let mut sim = Simulation::new(
             1,
             SimConfig {
@@ -1677,14 +2044,15 @@ mod tests {
         });
         // The animation the villager's sprite is drawn from.
         let anim_of = |sim: &Simulation| {
-            let scene = Scene::build(sim, &atlas, None, 0.0);
+            let scene = Scene::build(sim, atlas, None, 0.0);
             let s = scene.sprites.iter().find(|s| s.slot == vi as u32).unwrap();
-            atlas
+            let f = atlas
                 .frames()
                 .iter()
-                .find(|f| (f.x, f.y) == (s.u, s.v))
-                .map(|f| f.anim)
-                .unwrap()
+                .find(|f| (f.x, f.y, f.page) == (s.u, s.v, s.page))
+                .unwrap();
+            assert_eq!(f.page & crate::sprites::COLOUR_PAGE != 0, colour);
+            f.anim
         };
         let mut seen = Vec::new();
         for _ in 0..3000 {
@@ -1704,6 +2072,100 @@ mod tests {
             "chops, then carries: {seen:?}"
         );
         assert!(!seen.contains(&Anim::Work), "no swing stands in: {seen:?}");
+    }
+
+    /// A corpse whose set has no decay frames (`docs/look/units.md`,
+    /// "Memory") lies as its death left it, fading and sinking step by
+    /// step over its decay, in its owner's colour all the while.
+    #[test]
+    fn a_corpse_without_decay_frames_fades_and_sinks() {
+        use sim::{Command, CommandKind};
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let hoplite = crate::sheets::Sheet::load(&root.join("assets/look/hoplite/hoplite.ron"))
+            .unwrap()
+            .without_decay_frames();
+        let atlas = Atlas::with_sheets(&[hoplite]);
+        let mut sim = Simulation::new(
+            5,
+            SimConfig {
+                map: MapSpec {
+                    kind: MapKind::Flat,
+                    size: 48,
+                    players: 2,
+                },
+                wander: false,
+                ..SimConfig::default()
+            },
+        );
+        let spawn = |sim: &mut Simulation, player, kind, x, y| {
+            sim.issue(Command {
+                player,
+                kind: CommandKind::Spawn {
+                    kind,
+                    pos: sim::nav::centre((x, y)),
+                },
+            });
+        };
+        spawn(&mut sim, 1, kinds::HOPLITE, 30, 30);
+        for k in 0..8 {
+            spawn(&mut sim, 0, kinds::HOPLITE, 27 + k, 29);
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let w = sim.world();
+        let mine = |s: &sim::entity::Slot| w.kind[s.index()] == kinds::HOPLITE;
+        let slot = w
+            .slots()
+            .find(|s| mine(s) && w.owner[s.index()] == 1)
+            .unwrap();
+        let (hi, target) = (slot.index(), w.id_at(slot));
+        let ids = w
+            .slots()
+            .filter(|s| mine(s) && w.owner[s.index()] == 0)
+            .map(|s| w.id_at(s))
+            .collect();
+        sim.issue(Command {
+            player: 0,
+            kind: CommandKind::Attack { ids, target },
+        });
+        for _ in 0..6000 {
+            sim.step();
+            if sim.world().dying[hi] > 0 {
+                break;
+            }
+        }
+        assert!(sim.world().dying[hi] > 0, "the hoplite fell");
+        let drawn = |sim: &Simulation| {
+            *Scene::build(sim, &atlas, None, 0.0)
+                .sprites
+                .iter()
+                .find(|s| s.slot == hi as u32)
+                .unwrap()
+        };
+        let falling = drawn(&sim);
+        assert_eq!((falling.opacity(), falling.palette_row()), (1.0, 2));
+        let decay = atlas.anim_info(kinds::HOPLITE, Anim::Decay).unwrap();
+        let mut seen = Vec::new();
+        while sim.world().dying[hi] > 1 {
+            sim.step();
+            let s = drawn(&sim);
+            assert_eq!(s.palette_row(), 2, "the owner's colour");
+            if seen.last().is_none_or(|&(row, _, _)| row != s.row) {
+                seen.push((s.row, s.y, s.vh));
+            }
+        }
+        // The death's frames, then the decay's four steps: unfaded, then
+        // 3, 6 and 9 twentieths faded, each a little lower and shorter.
+        let fades: Vec<u8> = seen.iter().map(|&(row, _, _)| row >> 4).collect();
+        assert_eq!(fades, [0, 3, 6, 9], "{seen:?}");
+        assert!(
+            seen.windows(2)
+                .all(|p| p[1].1 >= p[0].1 && p[1].2 <= p[0].2),
+            "{seen:?}"
+        );
+        assert!(seen[3].1 > seen[0].1, "sunk");
+        assert_eq!(decay.frames, 4);
     }
 
     /// A building that falls sinks into its rubble under the dust for its
@@ -1792,5 +2254,469 @@ mod tests {
             sim.step();
         }
         assert!(drawn(&sim).is_empty(), "only the rubble is left");
+    }
+
+    /// A colour building (`docs/look/buildings.md`) is drawn as an indexed
+    /// set is: its own construction stage by progress, uncropped and on
+    /// one anchor with the finished building; then the building; then,
+    /// fallen, its own rubble with the building sinking into it.
+    #[test]
+    fn a_building_burns_by_its_health() {
+        // None while it is two thirds whole; one small fire, then two, then
+        // every point with the first two large, then every one large.
+        assert_eq!(fires(3, 1.0), Vec::<bool>::new());
+        assert_eq!(fires(3, 0.7), Vec::<bool>::new());
+        assert_eq!(fires(3, 0.6), vec![false]);
+        assert_eq!(fires(3, 0.45), vec![false, false]);
+        assert_eq!(fires(4, 0.3), vec![true, true, false, false]);
+        assert_eq!(fires(4, 0.1), vec![true; 4]);
+        // Never more than the building has points for.
+        assert_eq!(fires(1, 0.45), vec![false]);
+        assert_eq!(fires(0, 0.1), Vec::<bool>::new());
+    }
+
+    /// The new art's smoke and fires (`docs/look/buildings.md`, "Smoke,
+    /// flags and fire"): a finished, standing building smokes at its
+    /// smoke point, drawn just in front of it and never picked, its frame
+    /// by the renderers' clock and a phase of its own; it burns at its fire
+    /// points as it is hurt; a site, rubble and a remembered building do
+    /// neither.
+    #[test]
+    fn smoke_and_fire_rise_from_a_buildings_attachment_points() {
+        use crate::sheets::{fixture, Sheet};
+        use crate::sprites::{Effect, FX_SETS};
+        use sim::{Command, CommandKind};
+        let dir = fixture::scratch("scene-fx");
+        let mut sheets =
+            vec![Sheet::load(&fixture::write_attached_building(&dir, "house")).unwrap()];
+        for name in FX_SETS {
+            sheets.push(Sheet::load(&fixture::write_fx(&dir, name, 8)).unwrap());
+        }
+        let atlas = Atlas::with_sheets(&sheets);
+        // The points, from the cell to 1x px off the ground point.
+        let points = atlas.attachments(kinds::HOUSE);
+        let (ax, ay) = (fixture::ANCHOR.0 as f32, fixture::ANCHOR.1 as f32);
+        let off = |(x, y): (i32, i32)| ((x as f32 - ax) / 2.0, (y as f32 - ay) / 2.0);
+        assert_eq!(points.len(), 4);
+        assert_eq!(points[0].kind, crate::sheets::AttachKind::Smoke);
+        assert_eq!((points[0].dx, points[0].dy), off(fixture::SMOKE_AT));
+        for (p, &at) in points[1..].iter().zip(&fixture::FIRE_AT) {
+            assert_eq!(p.kind, crate::sheets::AttachKind::Fire);
+            assert_eq!((p.dx, p.dy), off(at));
+        }
+        assert!(atlas.attachments(kinds::BARRACKS).is_empty());
+
+        let mut sim = Simulation::new(
+            5,
+            SimConfig {
+                map: MapSpec {
+                    kind: MapKind::Flat,
+                    size: 48,
+                    players: 2,
+                },
+                starting_stockpile: [5000; 4],
+                wander: false,
+                ..SimConfig::default()
+            },
+        );
+        let spawn = |sim: &mut Simulation, player, kind, pos| {
+            sim.issue(Command {
+                player,
+                kind: CommandKind::Spawn { kind, pos },
+            });
+        };
+        let fp = kinds::info(kinds::HOUSE).footprint as i32;
+        let tiles = [(10, 10), (13, 10), (16, 10), (19, 10)];
+        for &(x, y) in &tiles {
+            spawn(
+                &mut sim,
+                0,
+                kinds::HOUSE,
+                sim::nav::building_centre(x, y, fp),
+            );
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let houses: Vec<usize> = {
+            let w = sim.world();
+            w.slots()
+                .filter(|s| w.kind[s.index()] == kinds::HOUSE)
+                .map(|s| s.index())
+                .collect()
+        };
+        assert_eq!(houses.len(), 4);
+        let at = |sim: &Simulation, time: f32, viewer: Option<u8>| {
+            Scene::build_full(
+                sim,
+                &atlas,
+                None,
+                0.0,
+                &SceneOptions {
+                    time,
+                    viewer,
+                    ..SceneOptions::default()
+                },
+            )
+        };
+        let frames_of = |e: Effect| -> Vec<(u16, u16)> {
+            (0..8)
+                .map(|k| {
+                    let f = atlas.effect(e, k * 100).unwrap();
+                    (f.x, f.y)
+                })
+                .collect()
+        };
+        let (smoke, small, large) = (
+            frames_of(Effect::Smoke),
+            frames_of(Effect::FireSmall),
+            frames_of(Effect::FireLarge),
+        );
+        let effects = |scene: &Scene, of: &[(u16, u16)]| -> Vec<SpriteInstance> {
+            scene
+                .sprites
+                .iter()
+                .filter(|s| of.contains(&(s.u, s.v)))
+                .copied()
+                .collect()
+        };
+        let scene = at(&sim, 0.0, None);
+        let puffs = effects(&scene, &smoke);
+        assert_eq!(puffs.len(), 4, "each finished house smokes");
+        assert!(effects(&scene, &small).is_empty() && effects(&scene, &large).is_empty());
+        for s in &puffs {
+            assert_eq!(s.slot, u32::MAX, "never picked");
+            assert_eq!(s.row, 0);
+        }
+        // Each puff at its house's smoke point, just in front of it.
+        for &h in &houses {
+            let house = scene.sprites.iter().find(|s| s.slot == h as u32).unwrap();
+            let idle = atlas.frame(kinds::HOUSE, 0).unwrap().0;
+            let (gx, gy) = (
+                house.x + idle.draw_anchor().0,
+                house.y + idle.draw_anchor().1,
+            );
+            let puff = puffs
+                .iter()
+                .find(|s| (s.depth - house.depth - FX_DEPTH).abs() < 0.01)
+                .unwrap();
+            let f = atlas.effect(Effect::Smoke, 0).unwrap();
+            let want = (
+                (gx + points[0].dx - f.draw_anchor().0).round(),
+                (gy + points[0].dy - f.draw_anchor().1).round(),
+            );
+            // (Each rounded to the pixel on its own.)
+            assert!(
+                puffs
+                    .iter()
+                    .any(|s| (s.x - want.0).abs() <= 1.0 && (s.y - want.1).abs() <= 1.0),
+                "a puff at {want:?}: {puffs:?}"
+            );
+            assert!(puff.depth > house.depth, "in front of its house");
+            let pos = scene.sprites.iter().position(|s| s == puff).unwrap();
+            let hpos = scene.sprites.iter().position(|s| s == house).unwrap();
+            assert!(pos > hpos, "drawn after its house");
+        }
+        // The same scene from the same clock; the chimneys out of step;
+        // the clock moves them on.
+        assert_eq!(at(&sim, 0.0, None).sprites, scene.sprites, "deterministic");
+        let phases: std::collections::HashSet<(u16, u16)> =
+            puffs.iter().map(|s| (s.u, s.v)).collect();
+        assert!(phases.len() > 1, "not every chimney puffs in step");
+        let later = effects(&at(&sim, 0.35, None), &smoke);
+        assert_ne!(
+            later.iter().map(|s| (s.u, s.v)).collect::<Vec<_>>(),
+            puffs.iter().map(|s| (s.u, s.v)).collect::<Vec<_>>(),
+            "the smoke rises with the clock"
+        );
+        // Remembered out of sight: no smoke. Their clubman sees the houses
+        // and walks away.
+        spawn(&mut sim, 1, kinds::CLUBMAN, sim::nav::centre((15, 13)));
+        for _ in 0..5 {
+            sim.step();
+        }
+        let seen = at(&sim, 0.0, Some(1));
+        let live = seen
+            .sprites
+            .iter()
+            .filter(|s| houses.contains(&(s.slot as usize)))
+            .count();
+        assert!(live > 0);
+        assert_eq!(effects(&seen, &smoke).len(), live, "in sight, they smoke");
+        let theirs = {
+            let w = sim.world();
+            w.slots()
+                .find(|s| w.kind[s.index()] == kinds::CLUBMAN)
+                .map(|s| w.id_at(s))
+                .unwrap()
+        };
+        sim.issue(Command {
+            player: 1,
+            kind: CommandKind::Move {
+                ids: vec![theirs],
+                target: sim::nav::centre((15, 42)),
+            },
+        });
+        for _ in 0..400 {
+            sim.step();
+        }
+        let fogged = at(&sim, 0.0, Some(1));
+        assert!(
+            fogged.sprites.iter().any(|s| s.light == fog::EXPLORED),
+            "the houses remembered"
+        );
+        assert!(effects(&fogged, &smoke).is_empty(), "no smoke from memory");
+        // Hurt: their clubmen on the first house; it burns as it goes down,
+        // then lies as rubble, which neither smokes nor burns.
+        let target = houses[0];
+        let id = {
+            let w = sim.world();
+            w.id_at(w.slots().find(|s| s.index() == target).unwrap())
+        };
+        for k in 0..6 {
+            spawn(&mut sim, 1, kinds::CLUBMAN, sim::nav::centre((9 + k, 13)));
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let clubs: Vec<_> = {
+            let w = sim.world();
+            w.slots()
+                .filter(|s| w.kind[s.index()] == kinds::CLUBMAN)
+                .map(|s| w.id_at(s))
+                .collect()
+        };
+        sim.issue(Command {
+            player: 1,
+            kind: CommandKind::Attack {
+                ids: clubs,
+                target: id,
+            },
+        });
+        let max = sim.max_health_of(0, kinds::HOUSE) as f32;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..6000 {
+            sim.step();
+            let w = sim.world();
+            if w.dying[target] > 0 {
+                break;
+            }
+            let health = fx_to_f32(w.health[target]) / max;
+            let scene = at(&sim, 0.0, None);
+            let burning = fires(3, health);
+            let want_small = burning.iter().filter(|&&l| !l).count();
+            let want_large = burning.len() - want_small;
+            assert_eq!(
+                (effects(&scene, &small).len(), effects(&scene, &large).len()),
+                (want_small, want_large),
+                "at {health}"
+            );
+            assert_eq!(
+                effects(&scene, &smoke).len(),
+                4,
+                "still smoking while it stands"
+            );
+            seen.insert((want_small, want_large));
+        }
+        assert!(sim.world().dying[target] > 0, "the house fell");
+        assert!(seen.contains(&(1, 0)) && seen.contains(&(1, 2)), "{seen:?}");
+        let fallen = at(&sim, 0.0, None);
+        assert_eq!(effects(&fallen, &smoke).len(), 3, "rubble does not smoke");
+        assert!(effects(&fallen, &small).is_empty() && effects(&fallen, &large).is_empty());
+        // A site neither smokes nor burns, until it is finished.
+        for k in 0..3 {
+            spawn(&mut sim, 0, kinds::VILLAGER, sim::nav::centre((30 + k, 20)));
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let villagers: Vec<_> = {
+            let w = sim.world();
+            w.slots()
+                .filter(|s| w.kind[s.index()] == kinds::VILLAGER)
+                .map(|s| w.id_at(s))
+                .collect()
+        };
+        sim.issue(Command {
+            player: 0,
+            kind: CommandKind::Build {
+                kind: kinds::HOUSE,
+                x: 31,
+                y: 23,
+                ids: villagers,
+            },
+        });
+        let mut rose = false;
+        for _ in 0..3000 {
+            sim.step();
+            let w = sim.world();
+            let site = w
+                .slots()
+                .any(|s| w.kind[s.index()] == kinds::HOUSE && w.construction[s.index()].is_some());
+            let n = effects(&at(&sim, 0.0, None), &smoke).len();
+            if site {
+                rose = true;
+                assert_eq!(n, 3, "a site does not smoke");
+            } else if rose {
+                assert_eq!(n, 4, "finished, it does");
+                break;
+            }
+        }
+        assert!(rose);
+    }
+
+    #[test]
+    fn a_colour_building_rises_through_its_stages_and_falls_to_its_rubble() {
+        use crate::sheets::fixture;
+        use crate::sprites::COLOUR_PAGE;
+        use sim::{Command, CommandKind};
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/sprites");
+        let (mut sheets, _) = crate::sheets::load_all(&dir);
+        sheets.push(fixture::building("scene", "house"));
+        let atlas = Atlas::with_sheets(&sheets);
+        let mut sim = Simulation::new(
+            5,
+            SimConfig {
+                map: MapSpec {
+                    kind: MapKind::Flat,
+                    size: 48,
+                    players: 2,
+                },
+                starting_stockpile: [5000; 4],
+                wander: false,
+                ..SimConfig::default()
+            },
+        );
+        let spawn = |sim: &mut Simulation, player, kind, x, y| {
+            sim.issue(Command {
+                player,
+                kind: CommandKind::Spawn {
+                    kind,
+                    pos: sim::nav::centre((x, y)),
+                },
+            });
+        };
+        for k in 0..5 {
+            spawn(&mut sim, 0, kinds::VILLAGER, 10 + k, 10);
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let w = sim.world();
+        let builders: Vec<_> = w
+            .slots()
+            .filter(|s| w.kind[s.index()] == kinds::VILLAGER && w.owner[s.index()] == 0)
+            .map(|s| w.id_at(s))
+            .collect();
+        sim.issue(Command {
+            player: 0,
+            kind: CommandKind::Build {
+                kind: kinds::HOUSE,
+                x: 12,
+                y: 13,
+                ids: builders,
+            },
+        });
+        for _ in 0..3 {
+            sim.step();
+        }
+        let hi = {
+            let w = sim.world();
+            w.slots()
+                .find(|s| w.kind[s.index()] == kinds::HOUSE)
+                .map(|s| s.index())
+                .unwrap()
+        };
+        let drawn = |sim: &Simulation| {
+            Scene::build(sim, &atlas, None, 0.0)
+                .sprites
+                .into_iter()
+                .filter(|s| s.slot == hi as u32)
+                .collect::<Vec<_>>()
+        };
+        // Where a sprite puts its frame's anchor: the same ground point for
+        // every stage, the building and its rubble.
+        let ground = |s: &SpriteInstance, f: &crate::sprites::Frame| {
+            let (ax, ay) = f.draw_anchor();
+            (s.x + ax, s.y + ay)
+        };
+        let idle = *atlas.frame(kinds::HOUSE, 0).unwrap().0;
+        assert_ne!(idle.page & COLOUR_PAGE, 0);
+        let total = kinds::info(kinds::HOUSE).build_work().max(1);
+        let mut seen = [false; 4];
+        let mut at = None;
+        for _ in 0..3000 {
+            sim.step();
+            let s = drawn(&sim)[0];
+            let frame = match sim.world().construction[hi] {
+                Some(done) => {
+                    let stage = (done / (total / 3).max(1)).min(2) as u8;
+                    seen[stage as usize] = true;
+                    *atlas.stage_frame(kinds::HOUSE, stage).unwrap()
+                }
+                None => {
+                    seen[3] = true;
+                    idle
+                }
+            };
+            assert_ne!(s.page & COLOUR_PAGE, 0);
+            assert_eq!((s.u, s.v, s.uw, s.vh), (frame.x, frame.y, frame.w, frame.h));
+            assert_eq!(s.h, frame.draw_h(), "a stage of its own is not cropped");
+            let g = ground(&s, &frame);
+            let a: (f32, f32) = *at.get_or_insert(g);
+            assert!(
+                (a.0 - g.0).abs() <= 1.0 && (a.1 - g.1).abs() <= 1.0,
+                "every stage on one anchor: {a:?} {g:?}"
+            );
+            if seen[3] {
+                break;
+            }
+        }
+        assert_eq!(seen, [true; 4], "every stage was drawn");
+        // Brought down by their clubmen: the rubble, and the building
+        // sinking into it at first.
+        for k in 0..6 {
+            spawn(&mut sim, 1, kinds::CLUBMAN, 14 + k, 17);
+        }
+        for _ in 0..3 {
+            sim.step();
+        }
+        let w = sim.world();
+        let clubs: Vec<_> = w
+            .slots()
+            .filter(|s| w.kind[s.index()] == kinds::CLUBMAN)
+            .map(|s| w.id_at(s))
+            .collect();
+        let house = w.id_at(w.slots().find(|s| s.index() == hi).unwrap());
+        sim.issue(Command {
+            player: 1,
+            kind: CommandKind::Attack {
+                ids: clubs,
+                target: house,
+            },
+        });
+        for _ in 0..6000 {
+            sim.step();
+            if sim.world().dying[hi] > 0 {
+                break;
+            }
+        }
+        assert!(sim.world().dying[hi] > 0, "the house fell");
+        let rubble = *atlas.own_rubble(kinds::HOUSE).unwrap();
+        assert_ne!(rubble.page & COLOUR_PAGE, 0);
+        let sprites = drawn(&sim);
+        let r = sprites
+            .iter()
+            .find(|s| (s.u, s.v) == (rubble.x, rubble.y))
+            .expect("its own rubble");
+        let (g, a) = (ground(r, &rubble), at.unwrap());
+        assert!(
+            (a.0 - g.0).abs() <= 1.0 && (a.1 - g.1).abs() <= 1.0,
+            "the rubble on its footprint: {a:?} {g:?}"
+        );
+        assert!(
+            sprites.iter().any(|s| (s.u, s.v) == (idle.x, idle.y)),
+            "the building sinking into it"
+        );
     }
 }

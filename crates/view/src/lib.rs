@@ -7,6 +7,7 @@
 //!
 //! Floats are fine here. Nothing flows back into the simulation.
 
+pub mod atmosphere;
 pub mod camera;
 pub mod combat_view;
 pub mod detail;
@@ -15,6 +16,7 @@ pub mod editor;
 pub mod feedback;
 pub mod fog;
 pub mod font;
+pub mod ground;
 pub mod hints;
 pub mod hud;
 pub mod iso;
@@ -25,9 +27,11 @@ pub mod palette_table;
 pub mod perf;
 pub mod raster;
 pub mod scene;
+pub mod scenery;
 pub mod settings;
 pub mod sheets;
 pub mod shell;
+pub mod skin;
 pub mod sprites;
 pub mod symbols;
 pub mod terrain;
