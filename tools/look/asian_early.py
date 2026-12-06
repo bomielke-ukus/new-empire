@@ -165,7 +165,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
         box((0.16, 0.03, 0.14), (x, 0.295, ph + 0.5), mat((0.12, 0.08, 0.06)), parent=r)
     lib.attach("smoke", (-0.6, 0.74, ph + 0.88 + 0.98), r)
     # a round house on the right
-    round_house(r, 1.0, 0.95, 0.38, 0.36, 0.78, player, pi / 2, seed=5)
+    round_house(r, 1.0, 0.95, 0.38, 0.36, 0.78, player, 0.0, seed=5)   # its porch to the court
     # the court wall
     ram_wall(r, (-1.4, -1.4), (-0.25, -1.4))
     ram_wall(r, (0.35, -1.4), (1.4, -1.4))
@@ -214,8 +214,8 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
         post(r, s * 0.3, -0.92, 1.0, 0.055, 0.0)
     log_beam(r, (-0.42, -0.92, 0.95), (0.42, -0.92, 0.95), 0.04)
     cloth(0.42, 0.26, mat(player, rough=0.8), (0, -0.96, 0.92), 0, r, hang=True, wave=0.01)
-    a.shield((-0.62, -1.0, 0.25), 0.0, r, player, 0.8)
-    a.shield((1.0, -0.45, 0.25), pi / 2, r, player, 0.8)
+    a.shield((-0.62, -0.985, 0.25), 0.0, r, player, 0.8)
+    a.shield((0.985, -0.45, 0.25), pi / 2, r, player, 0.8)
     # dummy and target
     dx, dy = 0.42, -0.3
     cyl(0.03, 0.9, (dx, dy, 0.45), LOG_DK, parent=r, segs=6)
@@ -264,7 +264,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         aa = i * 1.1
         blob(0.08, (0.6 + 0.14 * cos(aa), -0.45 + 0.12 * sin(aa), 0.07), "rock", (1, 1, 0.7), r, i, 0.3, 1)
     blob(0.1, (0.6, -0.45, 0.16), "rock", (1, 1, 0.7), r, 9, 0.3, 1)
-    sack_pile((-0.6, -0.1, 0.03), r, seed=2, colours=("linen", "wool"))
+    sack_pile((-0.56, -0.1, 0.03), r, seed=2, colours=("linen", "wool"))
     for i, (x, y) in enumerate(((-0.1, -0.05), (0.05, -0.18))):
         jar((x, y, 0.03), r, 1.0 - 0.1 * i)
     g.gold_pile((0.05, -0.62, 0.03), r, seed=4, chest=False)
@@ -301,7 +301,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     thatch_hip(0.7, 0.7, 0.55, (0, 0, zc), r, over=0.14, ridge_frac=0.0, th=0.08, c=THATCH_A, layers=2, seed=3)
     a.flag((0, 0, zc + 0.55), 0.6, player, r, w=0.5, fh=0.24, pennant=True, flags=flags)
     g.brazier((0.14, 0.16, zp + 0.03), r, 0.9)
-    early.ladder(r, (0.55, -0.05, 0.03), (0.42, -0.05, zp + 0.05), 0.18, 9)
+    early.ladder(r, (0.47, -0.05, 0.14), (0.4, -0.05, zp + 0.05), 0.18, 9)
     jar((-0.28, -0.42, 0.14), r, 0.7)
     return r
 
@@ -439,12 +439,14 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     r = empty("as_early_range", loc, rot_z, parent)
     pad(r, 2)
     z = 0.03
-    ram_wall(r, (-0.9, 0.86), (0.36, 0.86), 0.6, 0.16)
+    # the bank stands well over the targets, which stand low before it, so
+    # the butt reads behind and between them
+    ram_wall(r, (-0.88, 0.84), (0.36, 0.84), 0.82, 0.2)
     for i in range(5):
-        blob(0.15, (-0.8 + i * 0.27, 0.66, z + 0.05), ("grass", "earth", "grass_dry")[i % 3], (1.2, 0.9, 0.7), r, i,
+        blob(0.15, (-0.8 + i * 0.27, 0.64, z + 0.05), ("grass", "earth", "grass_dry")[i % 3], (1.2, 0.9, 0.7), r, i,
              0.25, 1)
-    for i, x in enumerate((-0.72, -0.3, 0.12)):
-        early.target(r, (x, 0.46, z), 0.0, player, 0.21, 3, seed=i)
+    for i, x in enumerate((-0.74, -0.3, 0.14)):
+        early.target(r, (x, 0.42, z), 0.0, player, 0.17, 3, seed=i, stand=0.1)
     for i, x in enumerate((-0.92, -0.51, -0.09, 0.32)):
         early.rag(r, (x, 0.32, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i)
     log_beam(r, (-0.9, -0.62, z + 0.05), (0.35, -0.62, z + 0.05), 0.05)
@@ -499,10 +501,11 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         f = g.face((x, y, 0.42), rz, r)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, f, hang=True, wave=0.01, nx=4)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, f, hang=True, wave=0.01, nx=4)
-    g._horse((0.58, -0.6, z), -0.6, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
-    early.log_trough(r, (-0.45, -0.6, z), 0.0, 0.55)
-    early.hay_heap(r, -0.55, -0.15, z, 0.7, 4)
-    millet_rack(r, -0.1, 0.05, z, 0.45, 0.0)
+    # the horse at the paddock's left, side-on, where it hides no stall door
+    g._horse((-0.6, -0.44, z), -3 * pi / 4, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    early.log_trough(r, (0.5, -0.62, z), 0.0, 0.55)
+    early.hay_heap(r, 0.18, -0.5, z, 0.6, 4)
+    millet_rack(r, 0.7, 0.0, z, 0.45, pi / 2)
     early.rag(r, (-0.93, 0.3, z), 1.25, player, seed=7)
     return r
 
@@ -528,7 +531,7 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     sack_pile((0.1, -0.7, z), r, seed=5, n=(2, 1), s=0.1, colours=("linen", "wool"))
     millet_rack(r, 0.05, 0.1, z, 0.45, 0.0)
     pig(r, (0.15, -0.35, z), 2.4)
-    bamboo((-0.88, -0.05, z), r, n=5, h=1.3, seed=8)
+    bamboo((-0.8, -0.05, z), r, n=5, h=1.3, seed=8)
     early.rag(r, (0.92, -0.92, z), 1.2, player, seed=5)
     return r
 

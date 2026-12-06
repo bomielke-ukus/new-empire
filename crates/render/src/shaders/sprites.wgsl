@@ -8,6 +8,13 @@
 @group(1) @binding(1) var palette: texture_2d<f32>;
 @group(1) @binding(2) var colour: texture_2d_array<f32>;
 @group(1) @binding(3) var mask: texture_2d_array<f32>;
+// The fog's light per tile corner (`view::fog::FogLights`), and the
+// ground's noise with its sampler, which a world sprite in the atmosphere
+// reads to fade by the ground under each of its pixels
+// (`view::atmosphere::ground_known`).
+@group(2) @binding(0) var fog: texture_2d<f32>;
+@group(3) @binding(0) var noise: texture_2d<f32>;
+@group(3) @binding(1) var samp: sampler;
 
 // The page bit that marks a colour page (`view::sprites::COLOUR_PAGE`).
 const COLOUR_PAGE: u32 = 0x80u;
@@ -25,10 +32,10 @@ struct Inst {
     // atmosphere, the cloud's shadow on it out of 255), light out of 255
     @location(2) misc: vec4<u32>,
     // In the atmosphere, the fog on a world sprite
-    // (`view::atmosphere::SpriteFog::pack`): how far the ground under its
-    // box's four corners rises out of the haze, a byte each; then the haze
-    // at its foot (sRGB bytes) and how far the ground there rises out of it.
-    @location(3) fog: vec2<u32>,
+    // (`view::atmosphere::SpriteFog::pack`): the haze at its foot (sRGB
+    // bytes) and, in the top byte, how far the ground where it stands rises
+    // out of it; 0 where the fog does not touch it.
+    @location(3) fog: u32,
 };
 
 struct VsOut {
@@ -43,9 +50,11 @@ struct VsOut {
     @location(5) @interpolate(flat) cloud: u32,
     // Where the pixel lies across the box, 0 to 1 from its top left.
     @location(6) local: vec2<f32>,
-    @location(7) @interpolate(flat) fog: vec2<u32>,
+    @location(7) @interpolate(flat) fog: u32,
     // Its box's height, world-screen px.
     @location(8) @interpolate(flat) height: f32,
+    // The pixel's world-screen position, px.
+    @location(9) world: vec2<f32>,
 };
 
 @vertex
@@ -78,47 +87,104 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     out.local = c;
     out.fog = inst.fog;
     out.height = inst.rect.w;
+    out.world = corner;
     return out;
 }
 
-// `atmosphere::SPRITE_VEIL_MIN`, `SPRITE_VEIL_SOFT`, `SPRITE_VEIL_RISE`.
+// `atmosphere::SPRITE_VEIL_MIN`, `SPRITE_STAND`, `SPRITE_RISE`,
+// `SHADOW_BLACK`, and the ground's `FEATHER`, `KNOWN_RAMP`.
 const SPRITE_VEIL_MIN: f32 = 0.3;
-const SPRITE_VEIL_SOFT: f32 = 0.6;
-const SPRITE_VEIL_RISE: f32 = 48.0;
+const SPRITE_STAND: f32 = 0.45;
+const SPRITE_RISE: f32 = 64.0;
+const SHADOW_BLACK: f32 = 16.0;
+const FEATHER: f32 = 0.4;
+const FEATHER_SCALE_A: f32 = 2.5;
+const FEATHER_SCALE_B: f32 = 7.0;
+const KNOWN_RAMP: f32 = 0.5;
+const NOISE_PER_TILE: f32 = 32.0;
+const NOISE_SIZE: f32 = 256.0;
 
 fn byte(w: u32, k: u32) -> f32 {
     return f32((w >> (8u * k)) & 255u) / 255.0;
 }
 
-// `atmosphere::SpriteFog::veil`: how much of the sprite shows here.
-fn veil(in: VsOut) -> f32 {
-    let foot = byte(in.fog.y, 3u);
-    if (in.fog.x == 0xffffffffu && foot >= 1.0) {
-        return 1.0;
-    }
-    let top = mix(byte(in.fog.x, 0u), byte(in.fog.x, 1u), in.local.x);
-    let bottom = mix(byte(in.fog.x, 2u), byte(in.fog.x, 3u), in.local.x);
-    let behind = mix(top, bottom, in.local.y);
-    let rise = clamp((1.0 - in.local.y) * in.height / SPRITE_VEIL_RISE, 0.0, 1.0);
-    let soft = 1.0 - (1.0 - SPRITE_VEIL_SOFT) * rise;
-    return max(min(foot, 1.0 - soft * (1.0 - behind)), SPRITE_VEIL_MIN);
+fn noise_at(t: vec2<f32>) -> f32 {
+    return textureSampleLevel(noise, samp, t / NOISE_SIZE, 0.0).r;
 }
 
-// The colour `rgb` (0 to 1, tinted) of a sprite lit `light`: scaled by
-// it, or in the atmosphere for a world sprite, `atmosphere::sprite_colour`:
-// in its cloud, toned by its light, faded into the haze, graded.
-fn shade(rgb: vec3<f32>, light: f32, in: VsOut) -> vec3<f32> {
+// `atmosphere::feather`.
+fn feather(w: vec2<f32>) -> f32 {
+    let a = FEATHER_SCALE_A * NOISE_PER_TILE;
+    let b = FEATHER_SCALE_B * NOISE_PER_TILE;
+    let n = noise_at(vec2<f32>(w.x * a + 31.0, w.y * a + 97.0)) * 0.65
+        + noise_at(vec2<f32>(w.y * b + 143.0, w.x * b + 61.0)) * 0.35;
+    return n * FEATHER;
+}
+
+// `view::fog::FogLights::bilinear`: the fog's light at a point on the map.
+fn fog_bilinear(p: vec2<f32>) -> f32 {
+    let last = vec2<i32>(textureDimensions(fog)) - vec2<i32>(1, 1);
+    let p0 = floor(p);
+    let f = p - p0;
+    let i = vec2<i32>(p0);
+    let a = textureLoad(fog, clamp(i, vec2<i32>(0), last), 0).r;
+    let b = textureLoad(fog, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), last), 0).r;
+    let c = textureLoad(fog, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), last), 0).r;
+    let d = textureLoad(fog, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), last), 0).r;
+    let top = a + (b - a) * f.x;
+    let bottom = c + (d - c) * f.x;
+    return top + (bottom - top) * f.y;
+}
+
+// `atmosphere::ground_known`: how far the ground under world-screen `ws`
+// rises out of the haze (`atmosphere::known`).
+fn ground_known(ws: vec2<f32>) -> f32 {
+    let a = ws.x / 32.0;
+    let b = ws.y / 16.0;
+    let w = vec2<f32>((a + b) * 0.5, (b - a) * 0.5);
+    let light = fog_bilinear(w);
+    if (light <= 0.0) {
+        return 0.0;
+    }
+    if (light >= KNOWN_RAMP + FEATHER) {
+        return 1.0;
+    }
+    return smoothstep(0.0, KNOWN_RAMP, light - max(feather(w), 0.0));
+}
+
+// `atmosphere::SpriteFog::veil`: how much of the sprite shows at a pixel
+// over ground that rises `ground` out of the haze.
+fn veil(in: VsOut, ground: f32) -> f32 {
+    let stand = byte(in.fog, 3u);
+    let above = (1.0 - in.local.y) * in.height;
+    let cap = stand + (1.0 - stand) * clamp(above / SPRITE_RISE, 0.0, 1.0);
+    return max(max(min(ground, cap), min(stand, SPRITE_STAND)), SPRITE_VEIL_MIN);
+}
+
+// The colour `rgb` (0 to 1, tinted) and alpha `alpha` (before any fade) of
+// a sprite lit `light`: scaled by it, or in the atmosphere for a world
+// sprite, `atmosphere::sprite_colour`: in its cloud, toned by its light,
+// faded into the haze by the ground under the pixel, graded; a shadow
+// fades with that ground instead (`atmosphere::shadow_alpha`).
+fn shade(rgb: vec3<f32>, alpha: f32, light: f32, in: VsOut) -> vec4<f32> {
     if (in.cloud == 0u) {
-        return rgb * light;
+        return vec4<f32>(rgb * light, alpha * in.opacity);
     }
     let lit = rgb * (f32(in.cloud - 1u) / 255.0);
     var toned = mix(vec3<f32>(0.0), seen_at(lit, light), smoothstep(0.0, 0.5, light));
-    let v = veil(in);
-    if (v < 1.0) {
-        let haze = vec3<f32>(byte(in.fog.y, 0u), byte(in.fog.y, 1u), byte(in.fog.y, 2u));
-        toned = mix(haze, toned, v);
+    var a = alpha;
+    if (in.fog != 0u) {
+        let ground = ground_known(in.world);
+        let shadow = alpha < 1.0 && max(rgb.r, max(rgb.g, rgb.b)) < (SHADOW_BLACK - 0.5) / 255.0;
+        if (shadow) {
+            a = alpha * ground;
+        } else {
+            let v = veil(in, ground);
+            let haze = vec3<f32>(byte(in.fog, 0u), byte(in.fog, 1u), byte(in.fog, 2u));
+            toned = mix(haze, toned, v);
+        }
     }
-    return grade(toned, in.clip.xy);
+    return vec4<f32>(grade(toned, in.clip.xy), a * in.opacity);
 }
 
 @fragment
@@ -144,7 +210,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let hi = textureLoad(palette, vec2<i32>(RAMP + min(i + 1, 7), row), 0).rgb;
             rgb = mix(rgb, mix(lo, hi, t - f32(i)), m);
         }
-        return vec4<f32>(shade(rgb, light, in), c.a * in.opacity);
+        return shade(rgb, c.a, light, in);
     }
     let idx = textureLoad(atlas, texel, i32(in.page), 0).r;
     if (idx == 0u) {
@@ -158,5 +224,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Drawn from memory: dimmed to the explored light (`GD-FOG-01`).
     let c = textureLoad(palette, vec2<i32>(i32(idx), row), 0);
-    return vec4<f32>(shade(c.rgb, light, in), c.a * in.opacity);
+    return shade(c.rgb, c.a, light, in);
 }

@@ -307,6 +307,11 @@ pub const SPRITE_VEIL_MIN: f32 = 0.3;
 /// over ground never seen behind it ([`SpriteFog::veil`]): a tall sprite on
 /// known ground stands in front of the haze, softened.
 pub const SPRITE_STAND: f32 = 0.45;
+/// How far above its foot (world-screen px) a world sprite is clear of its
+/// foot's haze: from its foot, where all of it stands in the haze the
+/// ground there is in, the haze thins to only the ground behind its pixel
+/// by this height ([`SpriteFog::veil`]).
+pub const SPRITE_RISE: f32 = 64.0;
 /// The darkest a pixel can be and still be a shadow on the ground when it
 /// is translucent ([`is_shadow`]), in bytes out of 255 (exclusive).
 pub const SHADOW_BLACK: u8 = 16;
@@ -378,21 +383,27 @@ impl SpriteFog {
         r | g << 8 | b << 16 | u32::from(self.stand) << 24
     }
 
-    /// How much of the sprite shows at a pixel over ground that rises
-    /// `ground` out of the haze ([`ground_known`]): as much as that ground
-    /// does, but no more than where it stands lets it show over ground
-    /// never seen ([`SPRITE_STAND`] of it) and never less than
-    /// [`SPRITE_VEIL_MIN`]: what stands on known ground is never lost. It
-    /// is a function of the pixel's own ground, nearly: sprites side by
-    /// side fade as one, as the ground under them does, and differ only
-    /// within the band between the minimum and [`SPRITE_STAND`]. 1
-    /// (exactly) where the fog does not touch the sprite.
-    pub fn veil(&self, ground: f32) -> f32 {
+    /// How much of the sprite shows at a pixel `above` world-screen px over
+    /// its bottom edge, over ground that rises `ground` out of the haze
+    /// ([`ground_known`]): no more than that ground shows, and no more
+    /// than where it stands lets it show at its foot, thinning linearly to
+    /// no limit [`SPRITE_RISE`] up (so it fades from its foot up, smoothly,
+    /// not all of it by one number); but over ground never seen, at least
+    /// [`SPRITE_STAND`] of it where it stands in the clear, and never less
+    /// than [`SPRITE_VEIL_MIN`]: what stands on known ground is never
+    /// lost. Neighbours fade as the ground under them does, and differ
+    /// only by their feet. 1 (exactly) where the fog does not touch the
+    /// sprite.
+    pub fn veil(&self, ground: f32, above: f32) -> f32 {
         if !self.on {
             return 1.0;
         }
-        let stand = (f32::from(self.stand) / 255.0).min(SPRITE_STAND);
-        ground.max(stand).max(SPRITE_VEIL_MIN)
+        let stand = f32::from(self.stand) / 255.0;
+        let cap = stand + (1.0 - stand) * (above / SPRITE_RISE).clamp(0.0, 1.0);
+        ground
+            .min(cap)
+            .max(stand.min(SPRITE_STAND))
+            .max(SPRITE_VEIL_MIN)
     }
 }
 
@@ -440,7 +451,10 @@ pub fn sprite_fog(
     let (j0, j1) = (y0.floor() as i32, y1.floor() as i32 + 1);
     let all_clear = (j0..=j1).all(|j| {
         (i0..=i1).all(|i| {
-            fog.at(i.clamp(0, fog.width as i32 - 1), j.clamp(0, fog.height as i32 - 1)) >= clear_light
+            fog.at(
+                i.clamp(0, fog.width as i32 - 1),
+                j.clamp(0, fog.height as i32 - 1),
+            ) >= clear_light
         })
     });
     if all_clear {
@@ -622,33 +636,36 @@ mod tests {
         assert_eq!(edge_fade(n, 5.0, 15.0, 10.0, 10.0), 0.0);
     }
 
-    /// A sprite fades into the haze as the ground does: not at all with
-    /// no fog or in the open, as much as the ground at its foot, softly
-    /// where the ground behind it was never seen, and never all the way.
+    /// A sprite fades into the haze as the ground under each of its pixels
+    /// does: not at all with no fog or in the open, never all the way, no
+    /// more than the ground shows over ground never seen but where it
+    /// stands in the clear, thinning from its foot up.
     #[test]
-    fn sprites_fade_into_the_haze_as_the_ground_at_their_foot() {
+    fn sprites_fade_into_the_haze_as_the_ground_under_their_pixels() {
         use crate::fog::FogLights;
         let art = committed_art();
         let n = &art.noise;
         // A tree's box standing on tile (4, 4).
         let (fx, fy) = crate::iso::project(4.5, 4.5, 0.0);
         let rect = (fx - 20.0, fy - 70.0, 40.0, 72.0);
-        assert_eq!(sprite_fog(n, None, rect, 1.0), SpriteFog::CLEAR);
+        assert_eq!(sprite_fog(n, None, rect, None, 1.0), SpriteFog::CLEAR);
         let lit = FogLights::lit(10, 10);
-        let clear = sprite_fog(n, Some(&lit), rect, 1.0);
-        assert_eq!((clear.corners, clear.foot), ([255; 4], 255));
-        for (u, v) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
-            assert_eq!(clear.veil(u, v, 30.0), 1.0);
-        }
+        let clear = sprite_fog(n, Some(&lit), rect, None, 1.0);
+        assert_eq!(clear, SpriteFog::CLEAR);
+        assert_eq!(clear.pack(), 0);
+        assert_eq!(clear.veil(0.0, 0.0), 1.0, "no fog on it: all of it");
         // All around it never seen: as faded as a sprite gets.
         let mut fog = sim::Fog::new(10, 10);
         fog.see(4, 4);
-        let lone = sprite_fog(n, Some(&FogLights::from_fog(&fog)), rect, 1.0);
-        assert!(lone.foot < 40, "{lone:?}");
-        assert_eq!(lone.veil(0.5, 1.0, 0.0), SPRITE_VEIL_MIN);
+        let lights = FogLights::from_fog(&fog);
+        let lone = sprite_fog(n, Some(&lights), rect, None, 1.0);
+        assert!(lone.on && lone.stand < 40, "{lone:?}");
+        assert_eq!(lone.veil(0.0, 0.0), SPRITE_VEIL_MIN);
+        assert_eq!(lone.veil(0.0, 72.0), SPRITE_VEIL_MIN);
         // Known ground in front, never seen behind (the top of the
-        // window): its foot shows, its top is softened toward the haze but
-        // still shows more than the haze's share.
+        // window): the foot shows in full, the top over the unseen ground
+        // behind it is softened, and a pixel over ground in the clear
+        // shows in full all the way up.
         let mut fog = sim::Fog::new(10, 10);
         for y in 0..10 {
             for x in 0..10 {
@@ -657,27 +674,100 @@ mod tests {
                 }
             }
         }
-        let back = sprite_fog(n, Some(&FogLights::from_fog(&fog)), rect, 1.0);
-        assert_eq!(back.foot, 255, "{back:?}");
-        let (top, bottom) = (back.veil(0.5, 0.0, 72.0), back.veil(0.5, 1.0, 0.0));
-        assert!(bottom > 0.99 && top < 0.9, "{top} {bottom}");
-        assert!(top >= 1.0 - SPRITE_VEIL_SOFT - 1e-6, "{top}");
-        // Always within its bounds, never more than its foot shows.
+        let back = sprite_fog(n, Some(&FogLights::from_fog(&fog)), rect, None, 1.0);
+        assert_eq!(back.stand, 255, "{back:?}");
+        assert_eq!(back.veil(1.0, 0.0), 1.0);
+        assert_eq!(back.veil(1.0, 72.0), 1.0);
+        let top = back.veil(0.0, 72.0);
+        assert!((SPRITE_VEIL_MIN..=SPRITE_STAND).contains(&top), "{top}");
+        assert_eq!(top, SPRITE_STAND, "it stands in the clear: that much");
+        // Always within its bounds; it fades from its foot up and with the
+        // ground under the pixel, never the other way.
         for f in [lone, back] {
             for i in 0..=10 {
-                let t = i as f32 / 10.0;
-                let k = f.veil(t, 1.0 - t, 72.0 * t);
-                assert!((SPRITE_VEIL_MIN..=1.0).contains(&k), "{k}");
-                assert!(k <= (f32::from(f.foot) / 255.0).max(SPRITE_VEIL_MIN) + 1e-6);
+                for j in 0..=10 {
+                    let (g, h) = (i as f32 / 10.0, j as f32 * 7.2);
+                    let k = f.veil(g, h);
+                    assert!((SPRITE_VEIL_MIN..=1.0).contains(&k), "{k}");
+                    assert!(k >= f.veil(g * 0.5, h) - 1e-6, "more ground, more sprite");
+                    assert!(k >= f.veil(g, h * 0.5) - 1e-6, "thins with height");
+                }
             }
         }
-        // The GPU's words carry it all.
-        let [a, b] = back.pack();
-        assert_eq!(a.to_le_bytes(), back.corners);
+        // Over ground never seen, never more than the stand's share.
+        for h in [0.0, 20.0, 40.0, 80.0] {
+            assert!(back.veil(0.0, h) <= SPRITE_STAND + 1e-6);
+            assert!(lone.veil(0.0, h) <= SPRITE_STAND + 1e-6);
+        }
+        // A tree whose foot is in the feather, its canopy over clear
+        // ground: hazed at the base, clear at the top, nothing in between
+        // a step.
+        let hazed = SpriteFog {
+            on: true,
+            stand: 51,
+            haze: [60, 60, 70],
+        };
+        let column: Vec<f32> = (0..=64).map(|h| hazed.veil(1.0, h as f32)).collect();
+        assert!(column[0] < 0.31 && column[64] > 0.99, "{column:?}");
+        for w in column.windows(2) {
+            assert!(w[1] >= w[0] && w[1] - w[0] < 0.03, "smooth: {w:?}");
+        }
+        // The GPU's word carries it all, and the haze is never black.
+        let w = back.pack();
         assert_eq!(
-            b.to_le_bytes(),
-            [back.haze[0], back.haze[1], back.haze[2], back.foot]
+            w.to_le_bytes(),
+            [back.haze[0], back.haze[1], back.haze[2], back.stand]
         );
+        assert!(back.haze.iter().all(|&c| c > 0));
+    }
+
+    /// An effect on a building takes the fog at its building's foot, not at
+    /// its own box's: smoke high over a hazed corner is not dimmed by it.
+    #[test]
+    fn an_effect_is_hazed_as_its_building_is() {
+        use crate::fog::FogLights;
+        let art = committed_art();
+        let n = &art.noise;
+        let mut fog = sim::Fog::new(12, 12);
+        for y in 0..12 {
+            for x in 0..12 {
+                if x + y >= 8 {
+                    fog.see(x, y);
+                }
+            }
+        }
+        fog.clear_visible();
+        for y in 0..12 {
+            for x in 0..12 {
+                if x + y >= 12 {
+                    fog.see(x, y);
+                }
+            }
+        }
+        let lights = FogLights::from_fog(&fog);
+        // A building in sight at (9, 9); its smoke 90 px above its foot.
+        let (gx, gy) = crate::iso::project(9.5, 9.5, 0.0);
+        let smoke = (gx - 8.0, gy - 98.0, 16.0, 24.0);
+        let own = sprite_fog(n, Some(&lights), smoke, None, 1.0);
+        let its = sprite_fog(n, Some(&lights), smoke, Some((gx, gy)), 1.0);
+        assert!(own.stand < its.stand, "{own:?} {its:?}");
+        assert_eq!(its.stand, 255);
+        assert!(its.veil(0.0, 0.0) > own.veil(0.0, 0.0));
+        assert_eq!(its.veil(0.0, 0.0), SPRITE_STAND);
+    }
+
+    /// A shadow is the translucent near-black the palette and the colour
+    /// sets bake, and it goes with the ground it lies on.
+    #[test]
+    fn shadows_are_translucent_and_black_and_fade_with_the_ground() {
+        assert!(is_shadow([0, 0, 0, 100]));
+        assert!(is_shadow([12, 9, 15, 200]));
+        assert!(!is_shadow([0, 0, 0, 255]), "opaque black is not a shadow");
+        assert!(!is_shadow([16, 0, 0, 100]));
+        assert!(!is_shadow([200, 180, 160, 100]), "smoke is not a shadow");
+        assert_eq!(shadow_alpha(0.4, 1.0), 0.4);
+        assert_eq!(shadow_alpha(0.4, 0.0), 0.0);
+        assert!((shadow_alpha(0.4, 0.5) - 0.2).abs() < 1e-6);
     }
 
     /// Zoomed out, the haze's mottle is calmer (`HAZE_CALM`), so it does

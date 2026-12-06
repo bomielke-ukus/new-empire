@@ -75,6 +75,12 @@ def palette(rgba, mask=None):
     return out
 
 
+def clip_below_ground(ob):
+    """Takes off what of a mesh lies under the ground (a mound's buried half)."""
+    stages.clip_below_ground(ob)
+    return ob
+
+
 def hint(root, wall=None, roof=None):
     """Tell the stages the model's wall and roof colours (sRGB base
     colours), in place of those read off the idle render."""

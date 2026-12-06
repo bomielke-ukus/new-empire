@@ -278,7 +278,8 @@ def modal(freqs, taus, amps, dur, r, detune=0.0, attack=0.0008):
         ph = r.uniform(0, 0.25) * 2 * np.pi
         out += a * np.sin(2 * np.pi * f * t + ph) * np.exp(-t / tau)
     env = np.clip(t / attack, 0, 1)
-    return out * env
+    # Whatever still rings at the end is let go, not cut.
+    return fade(out * env, 0, min(0.02, dur * 0.2))
 
 
 def struck(material, f0, dur, r, tau=0.08, brightness=1.0, noise_level=None, detune=0.02):
@@ -305,7 +306,7 @@ def thump(f_start, f_end, dur, r, tau=0.05, noise=0.3, noise_cut=300):
     body = np.sin(ph) * ar(n, 0.001, tau)
     puff = lp(white(n, r), noise_cut, 2) * ar(n, 0.0005, tau * 0.5)
     puff /= np.max(np.abs(puff)) + 1e-9
-    return body + noise * puff
+    return fade(body + noise * puff, 0, min(0.02, dur * 0.2))
 
 
 # ----- strings: Karplus-Strong ---------------------------------------------------
@@ -344,6 +345,7 @@ def karplus(f, dur, r, brightness=0.5, t60=1.2, pluck_pos=0.2, body=True):
             + 0.12 * resonator(out, 1100, 5)
     out = hp(out, 60, 2)
     out *= np.clip(time(n) / 0.0015, 0, 1)
+    out = fade(out, 0, min(0.04, dur * 0.2))
     return out / (np.max(np.abs(out)) + 1e-9)
 
 
@@ -467,7 +469,7 @@ def frame_drum(f0, dur, r, hit="centre", tau=0.18, slap=0.35):
     s = bp(white(n, r), 700, 5000 if hit == "centre" else 8000, 2) * ar(n, 0.0004, 0.012)
     s /= np.max(np.abs(s)) + 1e-9
     out = out + slap * s
-    return out * np.clip(t / 0.0008, 0, 1)
+    return fade(out * np.clip(t / 0.0008, 0, 1), 0, min(0.03, dur * 0.2))
 
 
 def shaker(dur, r, density=900, bright=(3000, 9000)):
@@ -644,6 +646,15 @@ def _fold(h, m):
     return np.fft.rfft(out)
 
 
+def circular(fn, x):
+    """Runs a filter over a loop as a loop: over three copies end to end,
+    keeping the middle one, so its state at the start is what the end
+    left it."""
+    n = len(x)
+    y = fn(np.concatenate([x, x, x]))
+    return y[n:2 * n]
+
+
 def pan(x, p):
     """Constant-power placement of a mono sound, -1 left to 1 right."""
     a = (p + 1) * np.pi / 4
@@ -763,8 +774,13 @@ def write(path, x, r, quality=0.6):
     y = dither16(x, r)
     ext = path.rsplit(".", 1)[-1].lower()
     if ext == "ogg":
-        sf.write(path, y.astype(np.float32), SR, format="OGG", subtype="VORBIS",
-                 compression_level=1 - quality)
+        # In blocks: libsndfile's Vorbis encoder crashes on a long write in
+        # one call.
+        ch = 1 if y.ndim == 1 else y.shape[1]
+        with sf.SoundFile(path, "w", SR, ch, format="OGG", subtype="VORBIS",
+                          compression_level=1 - quality) as f:
+            for s in range(0, len(y), 8192):
+                f.write(y[s:s + 8192].astype(np.float32))
     elif ext == "flac":
         sf.write(path, y, SR, format="FLAC", subtype="PCM_16")
     else:

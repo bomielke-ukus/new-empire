@@ -1211,19 +1211,21 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     wall(E, -E, E, E, 0.40)
     wall(-E, E, E, E, 0.80)
     wall(-E, -E, -E, E, 0.80)
-    # gate: two piers, lintel, cornice, a hanging in the player's colour
+    # gate: two piers, lintel, cornice, a hanging in the player's colour;
+    # its piers' faces inside the footprint
+    gy = -E + 0.03
     for s in (-1, 1):
-        loft([(0.24, 0.20, 0), (0.20, 0.17, 1.22)], white, (gx + s * 0.34, -E, 0), r)
-        band(r, 0.225, 0.19, 0.07, 0.10, "red", (gx + s * 0.34, -E))
-        band(r, 0.215, 0.18, 0.20, 0.03, "blue", (gx + s * 0.34, -E))
-        p = Paint((gx + s * 0.34, -E - 0.10, 0), (1, 0, 0), (0, 0.015, 1.22), r)
+        loft([(0.24, 0.20, 0), (0.20, 0.17, 1.22)], white, (gx + s * 0.34, gy, 0), r)
+        band(r, 0.225, 0.19, 0.07, 0.10, "red", (gx + s * 0.34, gy))
+        band(r, 0.215, 0.18, 0.20, 0.03, "blue", (gx + s * 0.34, gy))
+        p = Paint((gx + s * 0.34, gy - 0.10, 0), (1, 0, 0), (0, 0.015, 1.22), r)
         glyphs(p, 0, 0.32, 1.12, 0.07, 60 + s)
         p.done()
-    box((0.92, 0.19, 0.16), (gx, -E, 1.30), M("white"), parent=r)
-    box((0.924, 0.194, 0.05), (gx, -E, 1.30), M("yellow"), parent=r)
-    cavetto(r, 0.92, 0.19, 1.38, 0.12, 0.05, (gx, -E), 0.09)
-    box((0.44, 0.02, 0.26), (gx, -E - 0.02, 1.09), M(player), parent=r)
-    box((0.44, 0.022, 0.03), (gx, -E - 0.021, 0.97), gold(), parent=r)
+    box((0.92, 0.19, 0.16), (gx, gy, 1.30), M("white"), parent=r)
+    box((0.924, 0.194, 0.05), (gx, gy, 1.30), M("yellow"), parent=r)
+    cavetto(r, 0.92, 0.19, 1.38, 0.12, 0.05, (gx, gy), 0.09)
+    box((0.44, 0.02, 0.26), (gx, gy - 0.02, 1.09), M(player), parent=r)
+    box((0.44, 0.022, 0.03), (gx, gy - 0.021, 0.97), gold(), parent=r)
 
     # --- the house: ground storey A, upper storey B at the back
     ax, ay, aw, ad, ah = -0.50, 0.42, 1.62, 1.72, 1.12
@@ -1565,7 +1567,7 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     for k, dy in enumerate((-0.30, -0.02)):
         shield(r, xB + 0.035, by + dy + 0.01, 0.02, player, (0, -0.12, math.pi / 2), 1.0, k + 3)
     for k, dy in enumerate((0.26, 0.33, 0.40)):
-        spear(r, (xB + 0.07, by + dy, 0), (xB - 0.0, by + dy + 0.02, 1.05 + 0.04 * k))
+        spear(r, (xB + 0.055, by + dy, 0), (xB - 0.0, by + dy + 0.02, 1.05 + 0.04 * k))
     # standard on the roof
     sx_, sy_ = bx + 0.55, by - 0.10
     rod((sx_, sy_, zt), (sx_, sy_, zt + 1.5), 0.028, "cedar", r, r_top=0.02)
@@ -2006,8 +2008,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     reed_roof(r, -0.90, yf - 0.10, 0.92, 0.90, 1.02, 1.14, axis="y", edge=player)
     box((1.82, 0.04, 0.10), (0.01, yf - 0.02, 0.98), M("wood_dark"), parent=r)
     # a horse in a stall, head out; mangers
-    horse(r, (-0.03, 0.66, 0), -math.pi / 2, coat=(0.93, 0.90, 0.84))
-    horse(r, (-0.57, 0.68, 0), -math.pi / 2 - 0.08, coat=(0.36, 0.22, 0.13))
+    horse(r, (-0.03, 0.6, 0), -math.pi / 2, coat=(0.93, 0.90, 0.84))     # their rumps inside the back wall
+    horse(r, (-0.57, 0.61, 0), -math.pi / 2 - 0.08, coat=(0.36, 0.22, 0.13))
     box((0.36, 0.14, 0.12), (0.51, 0.80, 0.42), M("wood"), parent=r)
     hay(r, 0.51, 0.80, 0.42, 0.45, seed=5)
     hay(r, 0.50, 0.58, 0.0, 0.8, 2)
@@ -2106,7 +2108,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     # the engine, and a timber gantry behind it hoisting a beam
     # the engine is the hero: big, side-on, out in the sun at the front, its
     # arm up (no hoist over it)
-    stone_thrower(r, (0.16, -0.32, 0), -math.pi / 4, player, 1.5)
+    stone_thrower(r, (0.17, -0.265, 0), -math.pi / 4, player, 1.5)
     hangings(r, ax - 0.36, ax + 0.30, ay - ad / 2 - 0.02, ah - 0.06, player, 2, 0.30)
     flagpole(r, ax - aw / 2 + 0.1, ay - ad / 2 + 0.1, 0.7, player, ah + 0.1, 0.022, (0.42, 0.14), seed=2)
     for i in range(2):
@@ -2684,7 +2686,7 @@ def government_centre(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=T
         flagpole(r, ax + sx * (aw / 2 - 0.08), yA + 0.08, 1.0, player, zt, 0.028, (0.5, 0.16), seed=sx + 3, flags=flags)
     # sphinxes on the approach
     for sx in (-1, 1):
-        e = _sub(r, (sx * 0.5, -0.78, z0 - 0.01), 0.0, 0.26, "sph")
+        e = _sub(r, (sx * 0.5, -0.74, z0 - 0.01), 0.0, 0.26, "sph")
         sphinx(parent=e, player=player)
     return r
 

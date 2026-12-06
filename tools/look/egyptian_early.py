@@ -186,11 +186,12 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     eg._yard_wall(r, 0.55, -E, E, -E, 0.58, wm)
     eg._yard_wall(r, E, -E, E, 0.15, 0.58, wm)
     # the gate: two plain mud piers, a palm-log lintel hung with the cloth
+    gy = -E + 0.04      # the piers' faces inside the footprint
     for x in (0.05, 0.55):
-        eg.loft([(0.22, 0.22, 0), (0.18, 0.18, 1.02)], mud(), (x, -E, 0.0), r)
-        cyl(0.09, 0.05, (x, -E, 1.04), M(MUD_DK), parent=r, segs=8)
-    cyl(0.04, 0.74, (0.3, -E, 0.96), PALM_LOG, rot=(0, pi / 2, 0), parent=r, segs=7)
-    box((0.36, 0.012, 0.26), (0.3, -E - 0.045, 0.8), M(player), parent=r)
+        eg.loft([(0.22, 0.22, 0), (0.18, 0.18, 1.02)], mud(), (x, gy, 0.0), r)
+        cyl(0.09, 0.05, (x, gy, 1.04), M(MUD_DK), parent=r, segs=8)
+    cyl(0.04, 0.74, (0.3, gy, 0.96), PALM_LOG, rot=(0, pi / 2, 0), parent=r, segs=7)
+    box((0.36, 0.012, 0.26), (0.3, gy - 0.045, 0.8), M(player), parent=r)
     # the court: a reed shade, the oven, jars, sacks, a palm
     reed_shade(r, 0.3, 1.2, -0.9, -0.15, 0.78, 0.08, player)
     mat_reed(r, 0.75, -0.52, 0.0, 0.8, 0.66, ("straw", "thatch"))
@@ -317,7 +318,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None, flags=True):
     box((0.012, 0.5, 0.22), (E + 0.025, 0, zp + 0.24), M(player), parent=r)
     eg.reed_roof(r, -0.5, -0.5, 0.5, 0.5, zp + 0.8, zp + 0.88, axis="y", edge=player)
     flagpole(r, 0.0, 0.0, 0.7, player, zp + 0.88, 0.025, (0.4, 0.14), seed=3, c=PALM_LOG, flags=flags)
-    eg.ladder(r, (0.55, -0.05, 0.1), (0.42, -0.05, zp + 0.05), 0.16, rungs=9)
+    eg.ladder(r, (0.465, -0.05, 0.12), (0.4, -0.05, zp + 0.05), 0.16, rungs=9)
     jar(r, -0.25, -0.42, 0.12, 0.7, "terracotta")
     return r
 
@@ -416,12 +417,14 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     r = empty("eg_early_range", loc, rot_z, parent)
     pad(r, 2, 2)
     # the butt: earth heaped behind a low plain mud wall
-    eg.loft([(1.8, 0.34, 0, 0.08, 0.76), (1.7, 0.18, 0.44, 0.08, 0.8)], mottle("earth", 0.12, 4.0), (0, 0, 0.02),
+    # the bank stands well over the targets, which are small and low before
+    # it, so the butt reads behind and between them
+    eg.loft([(1.8, 0.36, 0, 0.08, 0.75), (1.7, 0.16, 0.78, 0.08, 0.81)], mottle("earth", 0.12, 4.0), (0, 0, 0.02),
             r)
-    box((1.8, 0.1, 0.56), (0.08, 0.92, 0.28), mud(), parent=r)
-    cyl(0.05, 1.8, (0.08, 0.92, 0.56), mottle(MUD, 0.1, 4.0), rot=(0, pi / 2, 0), parent=r, segs=8)
+    box((1.8, 0.1, 0.9), (0.08, 0.92, 0.45), mud(), parent=r)
+    cyl(0.05, 1.8, (0.08, 0.92, 0.9), mottle(MUD, 0.1, 4.0), rot=(0, pi / 2, 0), parent=r, segs=8)
     for i, x in enumerate((-0.3, 0.22, 0.72)):
-        eg.target(r, x, 0.42, 0.02, player, rz=0.0 if i != 2 else 0.2, s=0.9, arrows=2 + i, seed=i)
+        eg.target(r, x, 0.4, 0.02, player, rz=0.0 if i != 2 else 0.2, s=0.7, arrows=2 + i, seed=i)
     # the shade on the left
     x0, x1, y0, y1 = -0.96, -0.5, -0.7, 0.42
     box((0.1, y1 - y0, 0.9), (x0 + 0.05, (y0 + y1) / 2, 0.45), mud(), parent=r)
@@ -465,8 +468,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
     box((1.5, 0.012, 0.1), (-0.17, y0 - 0.008, 0.8), M(player), parent=r)
     hay(r, -0.5, 0.6, zt, 0.6, 1)
     # hay against the +X end
-    hay(r, 0.8, 0.7, 0.0, 0.8, 2)
-    hay(r, 0.82, 0.35, 0.0, 0.6, 5)
+    hay(r, 0.76, 0.68, 0.0, 0.62, 2)
+    hay(r, 0.76, 0.3, 0.0, 0.5, 5)
     # the paddock
     pm = M(PALM_LOG)
     for (xa, ya, xb, yb) in ((-0.92, -0.92, -0.1, -0.92), (0.3, -0.92, 0.92, -0.92), (0.92, -0.92, 0.92, 0.15),
@@ -482,11 +485,12 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=RED, parent=None):
         e = _greek.face((x, y, 0.55), rz, r)
         _greek.cloth(0.3, 0.22, M(player), (0, -0.025, 0.0), 0, e, hang=True, wave=0.01, nx=4)
         _greek.cloth(0.3, 0.22, M(player), (0, 0.025, 0.0), pi, e, hang=True, wave=0.01, nx=4)
-    eg.horse(r, (0.6, -0.6, 0), -0.55, coat=(0.36, 0.22, 0.13), cloth=M(player))
-    box((0.6, 0.22, 0.2), (-0.42, -0.55, 0.1), mud(), parent=r)
-    box((0.5, 0.13, 0.02), (-0.42, -0.55, 0.19), mat(lib.PAL["water"], rough=0.12), parent=r)
-    hay(r, -0.5, -0.15, 0.0, 0.55, 4)
-    jar(r, 0.0, -0.75, 0.0, 0.8, "terracotta")
+    # the horse at the paddock's left, side-on, where it hides no stall door
+    eg.horse(r, (-0.58, -0.44, 0), -3 * pi / 4, coat=(0.36, 0.22, 0.13), cloth=M(player))
+    box((0.6, 0.22, 0.2), (0.45, -0.6, 0.1), mud(), parent=r)
+    box((0.5, 0.13, 0.02), (0.45, -0.6, 0.19), mat(lib.PAL["water"], rough=0.12), parent=r)
+    hay(r, 0.45, -0.18, 0.0, 0.5, 4)
+    jar(r, 0.05, -0.75, 0.0, 0.8, "terracotta")
     early.rag(r, (-0.92, 0.25, 0.0), 1.2, player, seed=6, pole_m=PALM_LOG)
     return r
 

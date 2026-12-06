@@ -79,6 +79,35 @@ def small_mudhif(r, x0, x1, y0, y1, H, player=None):
     mudhif(r, x0, x1, y0, y1, 0.03, H, player, na=4)
 
 
+def coracle_of_fish(r, loc, s=0.55, seed=0):
+    """A round coracle of basketwork, only lightly pitched, tipped up toward
+    the camera on a stone so its open bowl and the fish in it show: a round
+    boat with a catch, not a dark disc (me.quffa is closed over the top)."""
+    x, y, z = loc
+    e = empty("coracle", (x, y, z + 0.12 * s), 0.0, r)
+    e.rotation_euler = (0.42, 0.3, 0.0)        # its rim tipped toward (+X, -Y)
+    weave = noisy((0.50, 0.38, 0.24), 0.16, 26.0, 0.8)
+    greek.lathe([(0.1, -0.03), (0.28, 0.02), (0.33, 0.12), (0.34, 0.16), (0.31, 0.16), (0.29, 0.11), (0.2, 0.05),
+                 (0.0, 0.04)], weave, (0, 0, 0), parent=e, s=s, segs=20, name="coracle")
+    rim = noisy(REED, 0.12, 14.0)
+    for k in range(16):    # the lashed rim: a ring of rods (a cylinder would close the bowl)
+        a0, a1 = 2 * pi * k / 16, 2 * pi * (k + 1) / 16
+        rod((0.335 * s * cos(a0), 0.335 * s * sin(a0), 0.16 * s), (0.335 * s * cos(a1), 0.335 * s * sin(a1), 0.16 * s),
+            0.014 * s / 0.55, rim, e, 5)
+    rnd = random.Random(seed)
+    fish = [mat((0.66, 0.70, 0.74), rough=0.3), mat((0.56, 0.60, 0.62), rough=0.35)]
+    for k in range(7):
+        a = k * 2.4 + 0.3
+        d = 0.06 + 0.09 * (k % 3) / 2
+        sphere(0.034 * s / 0.55, (d * s / 0.55 * cos(a) * 0.9, d * s / 0.55 * sin(a) * 0.9, 0.065 * s + 0.012 * (k % 2)),
+               fish[k % 2], scale=(2.4, 0.8, 0.6), rot=(0, 0, rnd.uniform(0, pi)), parent=e, segs=6)
+    blob(0.06, (x + 0.12 * s, y + 0.2 * s, z + 0.03), "rock", (1.2, 1, 0.6), r, seed + 3, 0.3, 1)
+    for k in range(2):     # two fish laid on the ground by it
+        sphere(0.03, (x + 0.24 * s + 0.05 * k, y - 0.28 * s, z + 0.015), fish[k], scale=(2.4, 0.8, 0.5),
+               rot=(0, 0, 0.4 + k), parent=r, segs=6)
+    return e
+
+
 def _yard(r, side=2.0):
     box((side - 0.08, side - 0.08, 0.03), (0, 0, 0.015), noisy("sand", 0.1, 3.0, 1.0), parent=r, bevel=0.01)
 
@@ -161,7 +190,7 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     r = empty("me_early_barracks", loc, rot_z, parent)
     _yard(r)
     # the hall: a mudhif along X
-    e = empty("hall", (0, 0.66, 0), pi / 2, r)
+    e = empty("hall", (0, 0.64, 0), pi / 2, r)
     mudhif(e, -0.3, 0.3, -0.92, 0.92, 0.03, 0.85, None, na=5)
     log_beam(r, (-0.85, 0.3, 0.5), (0.85, 0.3, 0.5), 0.016)
     for i in range(7):
@@ -204,7 +233,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     _yard(r)
     small_mudhif(r, -0.92, 0.12, 0.05, 0.92, 0.9, None)
     me.reed_roof(r, 0.3, 0.92, 0.0, 0.9, 0.82, posts=True, valance=player)
-    sack_pile((0.6, 0.55, 0.03), r, seed=2, colours=("linen", "wool"))
+    sack_pile((0.57, 0.55, 0.03), r, seed=2, colours=("linen", "wool"))
     sack_pile((0.6, 0.15, 0.03), r, seed=5, n=(3, 2), s=0.11, colours=("wool", "linen"))
     greek.timber_stack((-0.45, -0.55, 0.03), pi / 2, r, (4, 3, 2), 0.8, 0.055, tarp=None)
     for i in range(6):
@@ -214,7 +243,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     greek.gold_pile((0.62, -0.42, 0.03), r, seed=4, chest=False)
     for i, (x, y) in enumerate(((-0.85, -0.1), (-0.7, -0.05), (-0.25, -0.1))):
         jar(r, x, y, 0.03, 0.42 - 0.03 * i)
-    quffa((0.7, -0.82, 0.03), r, 0.7)
+    quffa((0.68, -0.74, 0.03), r, 0.7)
     hide(r, (-0.1, -0.85, 0.03), 0.3, 0.36, player, 0.0, seed=1)
     return r
 
@@ -241,8 +270,8 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     cloth(0.5, 0.24, mat(player, rough=0.8), (0.37, 0, zt + 0.45), pi / 2, r, hang=True, wave=0.008, nx=4)
     greek.brazier((0.1, 0.12, zt), r, 0.8)
     flag((0, 0, zt + 0.66), 0.6, player, r, w=0.5, fh=0.24, pennant=True, flags=flags)
-    early.ladder(r, (0.55, 0.1, 0.03), (0.36, 0.1, zt), 0.16, 9, PALMWOOD)
-    jar(r, -0.3, -0.48, 0.03, 0.32)
+    early.ladder(r, (0.465, 0.1, 0.05), (0.36, 0.1, zt), 0.16, 9, PALMWOOD)
+    jar(r, -0.28, -0.4, 0.05, 0.32)
     return r
 
 
@@ -307,12 +336,14 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     r = empty("me_early_range", loc, rot_z, parent)
     _yard(r)
     z = 0.03
-    box((1.3, 0.24, 0.6), (-0.29, 0.82, z + 0.3), plaster(MUD_LT), parent=r, bevel=0.06, name="wall")
+    # the bank stands well over the targets, which stand low before it, so
+    # the butt reads behind and between them
+    box((1.3, 0.28, 0.84), (-0.29, 0.8, z + 0.42), plaster(MUD_LT), parent=r, bevel=0.08, name="wall")
     for i in range(5):
-        blob(0.14, (-0.82 + i * 0.28, 0.62, z + 0.04), ("earth", "grass_dry", "sand")[i % 3], (1.2, 0.9, 0.6), r,
+        blob(0.14, (-0.82 + i * 0.28, 0.6, z + 0.04), ("earth", "grass_dry", "sand")[i % 3], (1.2, 0.9, 0.6), r,
              i, 0.25, 1)
-    for i, x in enumerate((-0.7, -0.27, 0.16)):
-        early.target(r, (x, 0.45, z), 0.0, player, 0.21, 3, seed=i, frame_m=mat(PALMWOOD_DK))
+    for i, x in enumerate((-0.72, -0.28, 0.16)):
+        early.target(r, (x, 0.42, z), 0.0, player, 0.17, 3, seed=i, frame_m=mat(PALMWOOD_DK), stand=0.1)
     for i, x in enumerate((-0.92, -0.49, -0.05, 0.38)):
         early.rag(r, (x, 0.3, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i, pole_m=PALMWOOD_DK)
     box((1.3, 0.035, 0.008), (-0.27, -0.6, z + 0.006), noisy(REED, 0.1, 12.0), parent=r)
@@ -346,9 +377,11 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     x0, x1, y0, y1 = -0.95, 0.42, 0.38, 0.94
     zt = mud_walls(r, x0, x1, y0, y1, 0.82, z)
     reed = noisy(REED_FENCE, 0.12, 14.0)
-    for i, x in enumerate((-0.74, -0.4, -0.06, 0.26)):
-        cm, mn, bl = early.HORSE_COATS[i]
-        early.horse_door(r, x, y0, z, cm, mn, bl, 0.24, 0.6, half=reed, frame_m=mat(PALMWOOD_DK))
+    # three stalls, not four: four heads in a row of this byre crowded at
+    # the game's zoom
+    for i, x in enumerate((-0.7, -0.25, 0.2)):
+        cm, mn, bl = early.HORSE_COATS[(0, 1, 3)[i]]
+        early.horse_door(r, x, y0, z, cm, mn, bl, 0.26, 0.6, half=reed, frame_m=mat(PALMWOOD_DK))
     cloth(1.3, 0.12, mat(player, rough=0.75), (-0.26, y0 - 0.03, zt - 0.02), 0, r, hang=True, wave=0.006, nx=8)
     early.hay_heap(r, -0.4, 0.66, zt, 0.6, 1)
     # a reed hay hall on the +X end
@@ -365,10 +398,11 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         f = greek.face((x, y, 0.44), rz, r)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, f, hang=True, wave=0.01, nx=4)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, f, hang=True, wave=0.01, nx=4)
-    greek._horse((0.58, -0.6, z), -0.6, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
-    box((0.56, 0.2, 0.18), (-0.45, -0.58, z + 0.09), plaster(MUD_DK), parent=r, bevel=0.04)
-    box((0.46, 0.12, 0.02), (-0.45, -0.58, z + 0.175), mat("water", rough=0.15), parent=r)
-    early.hay_heap(r, -0.55, -0.15, z, 0.7, 4)
+    # the horse at the paddock's left, side-on, where it hides no stall door
+    greek._horse((-0.6, -0.44, z), -3 * pi / 4, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    box((0.56, 0.2, 0.18), (0.45, -0.6, z + 0.09), plaster(MUD_DK), parent=r, bevel=0.04)
+    box((0.46, 0.12, 0.02), (0.45, -0.6, z + 0.175), mat("water", rough=0.15), parent=r)
+    early.hay_heap(r, 0.12, -0.5, z, 0.6, 4)
     jar(r, -0.1, -0.7, z, 0.32)
     me.standard((-0.8, 0.2, z), 1.35, player, r, 0.24, 0.42, seed=7)
     return r
@@ -393,10 +427,7 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     early.stall(r, (-0.48, -0.25, z), 0.0, player, 0.7, 0.46, goods=1, seed=2, post_m=pm)
     early.stall(r, (0.6, -0.3, z), pi / 2, player, 0.6, 0.42, goods=2, seed=3, cover="hide", post_m=pm)
     early.goods_mat(r, (-0.42, -0.78, z), 0.05, 0.56, 0.3, seed=4, c=REED_FENCE)
-    quffa((0.1, -0.62, z), r, 0.45)
-    for k in range(4):
-        sphere(0.03, (0.04 + 0.04 * k, -0.62, z + 0.1), mat((0.62, 0.66, 0.7), rough=0.35), scale=(2.2, 0.8, 0.6),
-               parent=r, segs=6)
+    coracle_of_fish(r, (0.08, -0.62, z), 0.6, seed=6)
     import figures
     figures.donkey((0.15, 0.0, z), -0.5, player, parent=r, seed=1, load=True)
     palm(r, -0.86, 0.05, z, 1.35, seed=7)

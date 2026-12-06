@@ -507,12 +507,16 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     z = 0.03
     # the bank: earth heaped high behind a wattle revetment, the targets low
     # before it, so the butt shows over and between them
-    for i in range(6):
-        blob(0.2, (-0.86 + i * 0.26, 0.76, z + 0.2), ("earth", "grass_dry", "earth")[i % 3], (1.3, 0.9, 1.9), r,
-             i, 0.2, 1)
-    wattle([(-0.95, 0.62), (0.4, 0.62)], r, 0.62, seed=3)
+    bank = blob(1.0, (-0.27, 0.78, z), noisy((0.58, 0.44, 0.29), 0.14, 5.0, 1.0), (0.68, 0.19, 0.78), r, 5, 0.06,
+                3)
+    bank.rotation_euler = (0, 0, 0)     # along X (a blob is turned at random)
+    stages_fix.clip_below_ground(bank)
+    for i in range(5):      # turf on its top
+        blob(0.13, (-0.8 + i * 0.27, 0.8, z + 0.66 - 0.4 * (abs(i - 2) / 2) ** 2), ("grass", "grass_dry")[i % 2],
+             (1.4, 1.0, 0.45), r, 20 + i, 0.25, 1)
+    wattle([(-0.92, 0.6), (0.38, 0.6)], r, 0.26, seed=3)
     for i in range(4):
-        blob(0.13, (-0.8 + i * 0.36, 0.52, z + 0.03), ("grass", "grass_dry")[i % 2], (1.3, 0.9, 0.5), r, 10 + i,
+        blob(0.13, (-0.8 + i * 0.36, 0.5, z + 0.03), ("grass", "grass_dry")[i % 2], (1.3, 0.9, 0.5), r, 10 + i,
              0.25, 1)
     for i, x in enumerate((-0.74, -0.3, 0.14)):
         early.target(r, (x, 0.36, z), 0.0, player, 0.17, 3, seed=i, stand=0.1)

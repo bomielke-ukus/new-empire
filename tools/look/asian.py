@@ -945,7 +945,7 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     for a, b in (((-0.92, -0.92), (-0.3, -0.92)), ((0.3, -0.92), (0.92, -0.92)),
                  ((0.92, -0.92), (0.92, 0.3)), ((-0.92, -0.92), (-0.92, 0.3))):
         yard_wall(r, a, b, 0.48, 0.1)
-    gateway(r, -0.28, 0.28, -0.92, 1.0, 0.22)
+    gateway(r, -0.28, 0.28, -0.91, 1.0, 0.22)
     for sx in (-1, 1):
         streamer((sx * 0.42, -0.96, 0.0), 1.55, player, r, w=0.2, bh=0.62, seed=sx + 3)
     for y in (-0.6, -0.15):
@@ -1258,11 +1258,14 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     z = 0.035
     x0, x1, y0, y1 = -0.84, 0.5, 0.42, 0.84
     h1, h2 = 0.78, 0.52
+    # the shop is roofed in bark shingle, not the grey tile of the halls of
+    # state, so the market reads as trade at a glance
     hall(r, x0, x1, y0, y1, z, h1, wall=OCHRE, brackets=False, bays=3)
-    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), z + h1, x1 - x0, y1 - y0, 0.12, over=0.12, lift=0.08, ornaments=False)
+    roof(r, ((x0 + x1) / 2, (y0 + y1) / 2), z + h1, x1 - x0, y1 - y0, 0.12, over=0.12, lift=0.08, ornaments=False,
+         tile=SHINGLE)
     hall(r, x0 + 0.06, x1 - 0.06, y0 + 0.08, y1 - 0.04, z + h1 + 0.06, h2, wall=PLASTER, brackets=False, bays=3)
     roof(r, ((x0 + x1) / 2, (y0 + y1 + 0.04) / 2), z + h1 + h2 + 0.06, x1 - x0 - 0.12, y1 - y0 - 0.12, 0.34, over=0.14,
-         lift=0.13)
+         lift=0.13, tile=SHINGLE)
     # the shop front: open counters with goods, hanging signs in player colour
     for i, x in enumerate((-0.6, -0.17, 0.27)):
         box((0.32, 0.02, 0.56), (x, y0 - 0.004, z + 0.3), mat((0.15, 0.1, 0.08)), parent=r)
@@ -1395,7 +1398,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     valance(r, (lx1 + 0.04, ly0, 0), (lx1 + 0.04, ly1, 0), z + 0.68, player, 0.12, rz=pi / 2)
     g.timber_stack((0.64, 0.4, z), 0, r, (4, 3, 2), 0.86, 0.06, tarp=player)
     g.stone_pile((0.62, -0.5, z), r, seed=3)
-    g.sack_pile((-0.6, -0.15, z), r, seed=2)
+    g.sack_pile((-0.57, -0.15, z), r, seed=2)
     g.sack_pile((-0.7, -0.55, z), r, seed=7, n=(3, 2), s=0.11, colours=("linen", "wool"))
     g.gold_pile((-0.05, -0.6, z), r, seed=4)
     for i, (x, y) in enumerate(((-0.12, -0.12), (0.06, -0.18), (-0.02, 0.02))):
@@ -1474,7 +1477,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     for i in range(4):
         box((0.9, 0.12, 0.025), (-0.38, 0.32 + i * 0.002, z + 0.013 + i * 0.026), ("cedar", "wood")[i % 2],
             rot=(0, 0, 0.03 * i), parent=r)
-    trebuchet((0.1, -0.1, z), pi / 4, r, player, done=False).scale = (1.12, 1.12, 1.12)
+    trebuchet((0.07, -0.1, z), pi / 4, r, player, done=False).scale = (1.12, 1.12, 1.12)
     g.timber_stack((-0.72, -0.62, z), 0.0, r, (3, 2, 1), 0.5, 0.05)
     for i in range(5):
         a = i * 1.25

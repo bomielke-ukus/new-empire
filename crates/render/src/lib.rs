@@ -46,7 +46,7 @@ struct SpriteGpu {
     misc: [u32; 4],
     /// In the atmosphere, the fog on a world sprite
     /// (`view::atmosphere::SpriteFog::pack`).
-    fog: [u32; 2],
+    fog: u32,
 }
 
 #[repr(C)]
@@ -106,6 +106,11 @@ pub struct Renderer {
     /// The atmosphere's backdrop: a full-window triangle under the ground.
     backdrop_pipeline: wgpu::RenderPipeline,
     ground_bgl: wgpu::BindGroupLayout,
+    /// The ground's noise and its sampler, which the sprites read to fade
+    /// by the ground under each pixel (`view::atmosphere::ground_known`):
+    /// a single texel until the ground's textures are uploaded.
+    noise_bgl: wgpu::BindGroupLayout,
+    noise_bg: wgpu::BindGroup,
     /// The ground's textures, once uploaded: the terrain is then drawn by
     /// the ground pipeline.
     ground: Option<GroundGpu>,
@@ -370,6 +375,60 @@ impl Renderer {
             ],
         });
 
+        // The ground's noise and its sampler, read by the sprites: group 3
+        // of the sprite pipeline.
+        let noise_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sprite noise"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let noise_bg = {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("sprite noise, empty"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            write_texture(queue, &tex, &[128], 1, 1, 1);
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            });
+            sprite_noise_group(
+                device,
+                &noise_bgl,
+                &tex.create_view(&Default::default()),
+                &sampler,
+            )
+        };
+
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         let target = |blend| {
             [Some(wgpu::ColorTargetState {
@@ -483,7 +542,7 @@ impl Renderer {
 
         let sprite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
-            bind_group_layouts: &[&camera_bgl, &sprite_bgl],
+            bind_group_layouts: &[&camera_bgl, &sprite_bgl, &fog_bgl, &noise_bgl],
             push_constant_ranges: &[],
         });
         let sprite_targets = target(blend);
@@ -496,7 +555,7 @@ impl Renderer {
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<SpriteGpu>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x4, 3 => Uint32x2],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x4, 3 => Uint32],
                 }],
                 compilation_options: Default::default(),
             },
@@ -582,6 +641,8 @@ impl Renderer {
             ground_pipeline,
             backdrop_pipeline,
             ground_bgl,
+            noise_bgl,
+            noise_bg,
             ground: None,
             time: 0.0,
             atmosphere: false,
@@ -766,6 +827,7 @@ impl Renderer {
         };
         let bind_group =
             self.ground_bind_group(device, queue, &textures, &noise, &sampler, &types, &relief);
+        self.noise_bg = sprite_noise_group(device, &self.noise_bgl, &noise, &sampler);
         self.ground = Some(GroundGpu {
             textures,
             noise,
@@ -1030,9 +1092,10 @@ impl Renderer {
             ],
             fog: if world_atmo(s) {
                 let rect = (s.x, s.y, s.w, s.h);
-                view::atmosphere::sprite_fog(noise, lights, rect, camera.zoom_level()).pack()
+                view::atmosphere::sprite_fog(noise, lights, rect, s.stand, camera.zoom_level())
+                    .pack()
             } else {
-                [0; 2]
+                0
             },
         };
         let gpu: Vec<SpriteGpu> = scene
@@ -1134,6 +1197,8 @@ impl Renderer {
             if under > 0 {
                 pass.set_pipeline(&self.sprite_pipeline);
                 pass.set_bind_group(1, &self.sprite_bg, &[]);
+                pass.set_bind_group(2, &self.fog.1, &[]);
+                pass.set_bind_group(3, &self.noise_bg, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..under as u32);
             }
@@ -1151,12 +1216,37 @@ impl Renderer {
             if gpu.len() > under {
                 pass.set_pipeline(&self.sprite_pipeline);
                 pass.set_bind_group(1, &self.sprite_bg, &[]);
+                pass.set_bind_group(2, &self.fog.1, &[]);
+                pass.set_bind_group(3, &self.noise_bg, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, under as u32..gpu.len() as u32);
             }
         }
         queue.submit(Some(encoder.finish()));
     }
+}
+
+/// The bind group of the ground's noise and its sampler for the sprites.
+fn sprite_noise_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    noise: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sprite noise"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(noise),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 /// A fog light texture the size of `lights`, filled from it, with its
@@ -1580,8 +1670,9 @@ mod tests {
             ("VIGNETTE", a::VIGNETTE),
             ("EDGE_FADE", a::EDGE_FADE),
             ("SPRITE_VEIL_MIN", a::SPRITE_VEIL_MIN),
-            ("SPRITE_VEIL_SOFT", a::SPRITE_VEIL_SOFT),
-            ("SPRITE_VEIL_RISE", a::SPRITE_VEIL_RISE),
+            ("SPRITE_STAND", a::SPRITE_STAND),
+            ("SPRITE_RISE", a::SPRITE_RISE),
+            ("SHADOW_BLACK", f32::from(a::SHADOW_BLACK)),
             ("HAZE_CALM", a::HAZE_CALM),
             ("MAX_LIFT", f32::from(sim::MAX_ELEVATION)),
         ] {
@@ -1596,7 +1687,7 @@ mod tests {
 
     #[test]
     fn gpu_structs_match_vertex_layouts() {
-        assert_eq!(std::mem::size_of::<SpriteGpu>(), 56);
+        assert_eq!(std::mem::size_of::<SpriteGpu>(), 52);
         assert_eq!(std::mem::size_of::<UiVertex>(), 16);
         assert_eq!(std::mem::size_of::<TerrainVertex>(), 20);
     }

@@ -552,6 +552,12 @@ pub struct Atmosphere<'a> {
     pub fog: Option<&'a FogLights>,
 }
 
+/// Where pixel row `py` (its centre) lies down a box of `dh` rows from row
+/// `y0`, 0 to 1 from its top.
+fn wy_in_box(py: i32, y0: i32, dh: i32) -> f32 {
+    ((py - y0) as f32 + 0.5) / dh.max(1) as f32
+}
+
 /// [`draw_sprites`], with the atmosphere if `atmosphere` is given: each
 /// world sprite in the cloud's shadow at its foot
 /// ([`atmosphere::sprite_cloud`]), toned by its light as the fog tones the
@@ -622,7 +628,8 @@ pub fn draw_sprites_with(
                     // A shadow fades with the ground it lies on; the rest
                     // into the haze.
                     let shadow = atmosphere::is_shadow(c);
-                    let veil = if shadow { 1.0 } else { fog.veil(ground) };
+                    let above = (1.0 - wy_in_box(py, y0, dh)) * s.h;
+                    let veil = if shadow { 1.0 } else { fog.veil(ground, above) };
                     let o = atmosphere::sprite_colour(
                         f, s.light, cloud, veil, fog.haze, wx, wy, viewport,
                     );

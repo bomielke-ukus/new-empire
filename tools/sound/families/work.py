@@ -10,7 +10,7 @@ def chop(v, r):
     a chip or two flying."""
     f0 = [410, 455, 385, 435][v]
     bite = kit.bp(kit.white(kit.n_of(0.03), r), 1800, 6500, 2) * kit.ar(kit.n_of(0.03), 0.0003, 0.004)
-    trunk = kit.struck("wood", f0, 0.22, r, tau=0.045, brightness=0.8, noise_level=0.0)
+    trunk = kit.struck("wood", f0, 0.22, r, tau=0.032, brightness=0.8, noise_level=0.0)
     thunk = kit.thump(170, 110, 0.1, r, tau=0.022, noise=0.5, noise_cut=700)
     chips = kit.grains(kit.n_of(0.12), r, 120, 0.003, (2500, 6000)) * kit.ar(kit.n_of(0.12), 0.01, 0.04)
     out = np.zeros(1)
@@ -37,7 +37,8 @@ def mine(v, r, metal="stone"):
     knock = kit.struck("stone", [380, 420, 350, 400][v], 0.1, r, tau=0.02, brightness=0.6)
     pebbles = np.zeros(1)
     for k in range(r.integers(2, 4)):
-        p = kit.struck("stone", r.uniform(1800, 2600), 0.03, r, tau=0.006, brightness=0.6)
+        p = kit.lp(kit.struck("stone", r.uniform(1500, 2200), 0.03, r, tau=0.006, brightness=0.5,
+                              noise_level=0.4), 3500, 2)
         pebbles = kit.place(pebbles, p, 0.06 + k * r.uniform(0.03, 0.06), r.uniform(0.2, 0.4))
     out = np.zeros(1)
     out = kit.place(out, norm(tip), 0.0, 0.55 if metal == "stone" else 0.6)
@@ -56,7 +57,7 @@ def build(v, r):
     """A wooden mallet on a beam: a rounder, lower knock than the axe, the
     beam ringing a moment; now and then a peg's tick."""
     f0 = [300, 330, 285, 315][v]
-    beam = kit.struck("wood", f0, 0.3, r, tau=0.07, brightness=0.6, noise_level=0.35)
+    beam = kit.struck("wood", f0, 0.3, r, tau=0.048, brightness=0.6, noise_level=0.35)
     mallet = kit.thump(240, 140, 0.08, r, tau=0.018, noise=0.4, noise_cut=1200)
     out = kit.place(np.zeros(1), norm(beam), 0.0, 0.9)
     out = kit.place(out, norm(mallet), 0.0, 0.35)
