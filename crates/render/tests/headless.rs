@@ -244,6 +244,7 @@ fn a_colour_frame_draws_as_the_rasteriser_draws_it() {
             slot: u32::MAX,
             screen: true,
             light,
+            stand: None,
         };
         s.fade(fade);
         assert_eq!(s.palette_row(), row);
@@ -696,6 +697,7 @@ fn the_atmosphere_draws_as_the_rasteriser_draws_it() {
         slot: u32::MAX,
         screen,
         light,
+        stand: None,
     };
     let (ax, ay) = view::iso::project(3.0, 6.0, 0.0);
     let (bx, by) = view::iso::project(8.0, 6.0, 0.0);

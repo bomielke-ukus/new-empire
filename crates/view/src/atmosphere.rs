@@ -303,14 +303,21 @@ pub fn sprite_cloud(noise: &[u8], rect: (f32, f32, f32, f32), light: u8, time: f
 /// How much of a world sprite always shows against the haze, at least:
 /// what stands on known ground is never lost in it.
 pub const SPRITE_VEIL_MIN: f32 = 0.3;
-/// How much of the haze a world sprite's pixels high above its foot take
-/// over ground never seen (behind a tall sprite on known ground, which
-/// shows as it always has, only softened): the rest of the sprite still
-/// shows. At its foot, all of it, as the ground there.
-pub const SPRITE_VEIL_SOFT: f32 = 0.6;
-/// How far above a sprite's foot (world-screen px) its pixels go from
-/// taking all the haze behind them to [`SPRITE_VEIL_SOFT`] of it.
-pub const SPRITE_VEIL_RISE: f32 = 48.0;
+/// How much of itself a world sprite shows at most, from where it stands,
+/// over ground never seen behind it ([`SpriteFog::veil`]): a tall sprite on
+/// known ground stands in front of the haze, softened.
+pub const SPRITE_STAND: f32 = 0.45;
+/// The darkest a pixel can be and still be a shadow on the ground when it
+/// is translucent ([`is_shadow`]), in bytes out of 255 (exclusive).
+pub const SHADOW_BLACK: u8 = 16;
+
+/// Whether a sprite pixel `[r, g, b, a]` (bytes) is a shadow on the ground:
+/// translucent and black or nearly (the palette's shadow, the colour
+/// sets' baked ones). It fades with the ground it lies on ([`shadow_alpha`]).
+#[inline]
+pub fn is_shadow(c: [u8; 4]) -> bool {
+    c[3] < 255 && c[0].max(c[1]).max(c[2]) < SHADOW_BLACK
+}
 
 /// How far ground at world `(x, y)` lit `light` (0 to 1, interpolated)
 /// rises out of the haze: 0 all haze, 1 none, as [`fog_tone`] mixes it,
@@ -325,21 +332,29 @@ pub fn known(noise: &[u8], light: f32, x: f32, y: f32) -> f32 {
     }
 }
 
+/// How far the ground at world-screen `(sx, sy)` (taken down to the ground
+/// plane) rises out of the haze in the fog's lights `fog`: [`known`] of
+/// their bilinear light there. What the ground shows at that point of the
+/// window, so a sprite fades by it pixel by pixel, in step with the ground.
+pub fn ground_known(noise: &[u8], fog: &crate::fog::FogLights, sx: f32, sy: f32) -> f32 {
+    let (x, y) = crate::iso::unproject(sx, sy);
+    known(noise, fog.bilinear(x, y), x, y)
+}
+
 /// The fog as it falls on a world sprite, worked once per sprite on the
 /// CPU and handed to both renderers (the GPU in its instance data,
-/// [`SpriteFog::pack`]), so the sprite fades into the haze as the ground
-/// behind it does, without the sprite shader reading a texture.
+/// [`SpriteFog::pack`]); the rest, how far the ground under each pixel
+/// rises out of the haze ([`ground_known`]), each renderer reads per pixel
+/// from the fog's lights and the noise.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SpriteFog {
-    /// How far the ground under its box's corners (top left, top right,
-    /// bottom left, bottom right; each window point taken down to the
-    /// ground plane) rises out of the haze ([`known`]), out of 255: what
-    /// lies behind its pixels, interpolated across it. The bottom edge is
-    /// where it stands.
-    pub corners: [u8; 4],
-    /// How far the ground at its foot ([`sprite_ground`]) rises out of the
-    /// haze, out of 255: all of the sprite stands in that much haze.
-    pub foot: u8,
+    /// Whether the fog touches the sprite at all: not if the ground under
+    /// its whole box is clear of the haze. Then it is drawn as if there
+    /// were no fog on it.
+    pub on: bool,
+    /// How far the ground where it stands (its foot, or its building's
+    /// for an effect) rises out of the haze ([`known`]), out of 255.
+    pub stand: u8,
     /// The haze at its foot, sRGB bytes.
     pub haze: [u8; 3],
 }
@@ -347,75 +362,103 @@ pub struct SpriteFog {
 impl SpriteFog {
     /// No fog on it at all.
     pub const CLEAR: SpriteFog = SpriteFog {
-        corners: [255; 4],
-        foot: 255,
+        on: false,
+        stand: 255,
         haze: [0; 3],
     };
 
-    /// As two words of the GPU's sprite instance: the corners, a byte
-    /// each from the lowest; then the haze's three bytes and the foot.
-    pub fn pack(&self) -> [u32; 2] {
-        let [a, b, c, d] = self.corners.map(u32::from);
-        let [r, g, bl] = self.haze.map(u32::from);
-        [
-            a | b << 8 | c << 16 | d << 24,
-            r | g << 8 | bl << 16 | u32::from(self.foot) << 24,
-        ]
+    /// As the GPU's one word of the sprite instance: the haze's three
+    /// bytes from the lowest, then how far it stands out of it; 0 for
+    /// [`SpriteFog::CLEAR`] (the haze is never black).
+    pub fn pack(&self) -> u32 {
+        if !self.on {
+            return 0;
+        }
+        let [r, g, b] = self.haze.map(u32::from);
+        r | g << 8 | b << 16 | u32::from(self.stand) << 24
     }
 
-    /// How much of the sprite shows at `(u, v)` across its box (0 to 1
-    /// from its top left), `above` world-screen px over its bottom edge:
-    /// no more than the ground at its foot shows (a sprite standing in the
-    /// feather fades as the ground there does, all of it), and over the
-    /// ground behind it ([`known`], interpolated from the corners) all of
-    /// that haze at its bottom edge, [`SPRITE_VEIL_SOFT`] of it
-    /// [`SPRITE_VEIL_RISE`] up and higher; never less than
-    /// [`SPRITE_VEIL_MIN`]. 1 (exactly) where the fog does not touch it.
-    pub fn veil(&self, u: f32, v: f32, above: f32) -> f32 {
-        if self.corners == [255; 4] && self.foot == 255 {
+    /// How much of the sprite shows at a pixel over ground that rises
+    /// `ground` out of the haze ([`ground_known`]): as much as that ground
+    /// does, but no more than where it stands lets it show over ground
+    /// never seen ([`SPRITE_STAND`] of it) and never less than
+    /// [`SPRITE_VEIL_MIN`]: what stands on known ground is never lost. It
+    /// is a function of the pixel's own ground, nearly: sprites side by
+    /// side fade as one, as the ground under them does, and differ only
+    /// within the band between the minimum and [`SPRITE_STAND`]. 1
+    /// (exactly) where the fog does not touch the sprite.
+    pub fn veil(&self, ground: f32) -> f32 {
+        if !self.on {
             return 1.0;
         }
-        let k = self.corners.map(|c| f32::from(c) / 255.0);
-        let top = k[0] + (k[1] - k[0]) * u;
-        let bottom = k[2] + (k[3] - k[2]) * u;
-        let behind = top + (bottom - top) * v;
-        let rise = (above / SPRITE_VEIL_RISE).clamp(0.0, 1.0);
-        let soft = 1.0 - (1.0 - SPRITE_VEIL_SOFT) * rise;
-        let foot = f32::from(self.foot) / 255.0;
-        foot.min(1.0 - soft * (1.0 - behind)).max(SPRITE_VEIL_MIN)
+        let stand = (f32::from(self.stand) / 255.0).min(SPRITE_STAND);
+        ground.max(stand).max(SPRITE_VEIL_MIN)
     }
 }
 
-/// The fog on a world sprite at `(x, y, w, h)` (world-screen px), in the
-/// fog's lights `fog` (none: [`SpriteFog::CLEAR`]), seen at zoom level
-/// `zoom_level` (the haze's mottle, [`haze_contrast`]).
+/// How much of a shadow pixel of alpha `alpha` (0 to 1) over ground that
+/// rises `ground` out of the haze is left: all of it over ground in sight,
+/// none over the haze, as the ground's own colour fades; a translucent
+/// pixel that is not a shadow keeps its alpha.
+#[inline]
+pub fn shadow_alpha(alpha: f32, ground: f32) -> f32 {
+    alpha * ground
+}
+
+/// The fog on a world sprite at `(x, y, w, h)` (world-screen px), standing
+/// at `stand` (world-screen px, on the ground; none: the middle of its
+/// box's bottom edge), in the fog's lights `fog` (none:
+/// [`SpriteFog::CLEAR`]), seen at zoom level `zoom_level` (the haze's
+/// mottle, [`haze_contrast`]).
 pub fn sprite_fog(
     noise: &[u8],
     fog: Option<&crate::fog::FogLights>,
     rect: (f32, f32, f32, f32),
+    stand: Option<(f32, f32)>,
     zoom_level: f32,
 ) -> SpriteFog {
     let Some(fog) = fog else {
         return SpriteFog::CLEAR;
     };
-    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
-    let at = |sx: f32, sy: f32| {
-        let (x, y) = crate::iso::unproject(sx, sy);
-        byte(known(noise, fog.bilinear(x, y), x, y))
-    };
     let (x, y, w, h) = rect;
-    let corners = [at(x, y), at(x + w, y), at(x, y + h), at(x + w, y + h)];
     let (gx, gy) = sprite_ground(x, y, w, h);
-    let foot = byte(known(noise, fog.bilinear(gx, gy), gx, gy));
-    let haze = if corners == [255; 4] && foot == 255 {
-        [0; 3]
-    } else {
-        haze(noise, gx, gy, haze_contrast(zoom_level)).map(byte)
+    let (sx, sy) = stand.map_or((gx, gy), |(sx, sy)| crate::iso::unproject(sx, sy));
+    // Clear of the haze everywhere under the box and at its foot, if the
+    // lights at every tile corner the box's ground covers are clear of the
+    // feather: the bilinear light is never lower than the lowest of them.
+    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
+        .map(|(cx, cy)| crate::iso::unproject(cx, cy));
+    let lo = |f: fn(f32, f32) -> f32| {
+        corners
+            .iter()
+            .map(|c| c.0)
+            .fold(sx, f)
+            .min(corners.iter().map(|c| c.0).fold(sx, f))
     };
+    let _ = lo;
+    let (mut x0, mut x1, mut y0, mut y1) = (sx, sx, sy, sy);
+    for &(cx, cy) in &corners {
+        x0 = x0.min(cx);
+        x1 = x1.max(cx);
+        y0 = y0.min(cy);
+        y1 = y1.max(cy);
+    }
+    let clear_light = ((KNOWN_RAMP + FEATHER) * 255.0).ceil() as u8 + 1;
+    let (i0, i1) = (x0.floor() as i32, x1.floor() as i32 + 1);
+    let (j0, j1) = (y0.floor() as i32, y1.floor() as i32 + 1);
+    let all_clear = (j0..=j1).all(|j| {
+        (i0..=i1).all(|i| {
+            fog.at(i.clamp(0, fog.width as i32 - 1), j.clamp(0, fog.height as i32 - 1)) >= clear_light
+        })
+    });
+    if all_clear {
+        return SpriteFog::CLEAR;
+    }
+    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     SpriteFog {
-        corners,
-        foot,
-        haze,
+        on: true,
+        stand: byte(known(noise, fog.bilinear(sx, sy), sx, sy)),
+        haze: haze(noise, gx, gy, haze_contrast(zoom_level)).map(byte),
     }
 }
 

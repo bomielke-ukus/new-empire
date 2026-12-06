@@ -387,8 +387,9 @@ def face(loc, rz=0.0, parent=None):
 
 
 def door(loc, rz=0.0, parent=None, w=0.42, h=0.95, colour="egyptian_blue", frame="wood_dark",
-         metal=False, lintel="wood_dark"):
-    """A double door on a wall plane; loc is its bottom centre on the wall."""
+         metal=False, lintel="wood_dark", step=0.16):
+    """A double door on a wall plane; loc is its bottom centre on the wall;
+    `step` how far its threshold stone stands out."""
     e = face(loc, rz, parent)
     box((w + 0.12, 0.05, h + 0.06), (0, -0.012, (h + 0.06) / 2), frame, parent=e)
     lm = bronze() if metal else mat(colour, rough=0.6)
@@ -403,7 +404,7 @@ def door(loc, rz=0.0, parent=None, w=0.42, h=0.95, colour="egyptian_blue", frame
             for zf in (0.36, 0.68):
                 sphere(0.02, (sx * w * 0.27, -0.058, h * zf), gold(), parent=e, segs=6)
     box((w + 0.24, 0.08, 0.07), (0, -0.02, h + 0.085), lintel, parent=e)
-    box((w + 0.2, 0.16, 0.05), (0, -0.08, 0.025), "limestone", parent=e, bevel=0.01)
+    box((w + 0.2, step, 0.05), (0, -step / 2, 0.025), "limestone", parent=e, bevel=0.01)
     return e
 
 
@@ -1204,7 +1205,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     pyramid(0.84, hb, (0, 0, 0.06), courses("limestone", 8.0, 0.7, 0.2), parent=r, top=0.7)
     box((0.76, 0.76, 0.07), (0, 0, 0.06 + hb * 0.62), mat("red_ochre", rough=0.8), parent=r)
     box((0.87, 0.87, 0.1), (0, 0, 0.13), courses("sandstone", 10.0), parent=r)
-    door((0.0, -0.415, 0.08), 0, r, 0.26, 0.6, "egyptian_blue")
+    door((0.0, -0.415, 0.08), 0, r, 0.26, 0.6, "egyptian_blue", step=0.06)
     for zz in (1.08,):
         box((0.07, 0.03, 0.22), (0, -0.365, zz), mat((0.15, 0.1, 0.08)), parent=r)
         box((0.03, 0.07, 0.22), (0.365, 0, zz), mat((0.15, 0.1, 0.08)), parent=r)
@@ -1235,12 +1236,13 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     box((1.04, 1.04, 0.06), (0, 0, zf + 0.82), "wood_dark", parent=r)
     hip_roof(1.2, 0.5, (0, 0, zf + 0.85), r, finial=False)
     flag((0, 0, zf + 1.3), 0.6, player, r, w=0.5, fh=0.24, pennant=True, flags=flags)
-    # ladder up the right side
+    # ladder up the right side, its foot on the plinth (inside the tile)
     for t in (-1, 1):
-        rod((0.54, 0.2 + t * 0.09, 0.02), (0.48, 0.2 + t * 0.09, zp), 0.014, "wood", r)
+        rod((0.468, 0.2 + t * 0.09, 0.08), (0.45, 0.2 + t * 0.09, zp), 0.014, "wood", r)
     for i in range(8):
         f = (i + 0.7) / 8.5
-        rod((0.54 - 0.06 * f, 0.11, 0.02 + f * (zp - 0.02)), (0.54 - 0.06 * f, 0.29, 0.02 + f * (zp - 0.02)), 0.011, "wood", r)
+        rod((0.468 - 0.018 * f, 0.11, 0.08 + f * (zp - 0.08)), (0.468 - 0.018 * f, 0.29, 0.08 + f * (zp - 0.08)), 0.011,
+            "wood", r)
     amphora((-0.2, -0.47, 0.06), 0.4, parent=r, s=0.3)
     return r
 
@@ -1605,7 +1607,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     timber_stack((0.62, 0.4, z), 0, r, (4, 3, 2), 0.86, 0.06, tarp=player)
     stone_pile((0.58, -0.5, z), r, seed=3)
     # the yard: grain, gold, oil
-    sack_pile((-0.62, -0.12, z), r, seed=2)
+    sack_pile((-0.58, -0.12, z), r, seed=2)
     sack_pile((-0.7, -0.52, z), r, seed=7, n=(3, 2), s=0.11, colours=("linen", "wool"))
     gold_pile((-0.05, -0.58, z), r, seed=4)
     for i, (x, y) in enumerate(((-0.12, -0.08), (0.06, -0.14), (-0.02, 0.06))):
@@ -1694,7 +1696,7 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     pithos((-0.2, -0.8, z), r, 0.4)
     basket((0.02, -0.72, z), r, 0.11, 3, 2)
     basket((0.1, -0.88, z), r, 0.1, 0, 5)
-    crate((0.86, 0.12, z), 0.3, r, 0.22, fruit=4, seed=1)
+    crate((0.82, 0.12, z), 0.3, r, 0.22, fruit=4, seed=1)
     crate((0.84, -0.86, z), -0.2, r, 0.22, fruit=1, seed=3)
     sack((-0.12, -0.55, z), r, 0.1, 5)
     # a balance on a post
@@ -1963,7 +1965,7 @@ def siege_workshop(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         box((0.9, 0.12, 0.025), (-0.4, 0.5 + i * 0.002, z + 0.013 + i * 0.026), ("cedar", "wood")[i % 2],
             rot=(0, 0, 0.03 * i), parent=r)
     # the engine: big, in front, in the sun, side-on to the camera
-    e = catapult((0.12, -0.3, z), pi / 4 + pi, r, player, done=False)
+    e = catapult((0.14, -0.21, z), pi / 4 + pi, r, player, done=False)
     e.scale = (1.45, 1.45, 1.45)
     timber_stack((0.6, 0.42, z), pi / 2, r, (3, 2, 1), 0.7, 0.05)
     for i in range(6):
@@ -2745,7 +2747,9 @@ def gate(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, line=0, open=False)
     tx = reach - T                      # tower centre along the line
     for sx in (-1, 1):
         x = sx * tx
-        box((T * 2 + 0.06, D * 2 + 0.06, 0.1), (x, 0, 0.05), courses("sandstone", 9.0), parent=e, bevel=0.012)
+        # the plinth stands out round the tower but not past the tile's edge
+        box((T * 2 + 0.03, D * 2 + 0.06, 0.1), (x - sx * 0.015, 0, 0.05), courses("sandstone", 9.0), parent=e,
+            bevel=0.012)
         box((T * 2, D * 2, TH), (x, 0, TH / 2), stone, parent=e, bevel=0.01)
         box((T * 2 + 0.06, D * 2 + 0.06, 0.06), (x, 0, TH + 0.03), "limestone", parent=e, bevel=0.01)
         for mx in (-1, 1):

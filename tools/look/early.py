@@ -505,12 +505,13 @@ def stone_spear(parent, p0, p1):
 # --- the yard kinds of the Tool Age: range, stable, market ---------------------
 
 
-def target(parent, loc, rz, player, r=0.22, arrows=3, seed=0, frame_m=None):
+def target(parent, loc, rz, player, r=0.22, arrows=3, seed=0, frame_m=None, stand=0.3):
     """A target of bound straw on a tripod of rough poles, its face toward
     local -Y: painted rings of ochre and the owner's colour round a charcoal
-    eye, a few arrows in it. `loc` is the ground under it."""
+    eye, a few arrows in it. `loc` is the ground under it; its rim `stand`
+    above the ground (low, so the earth bank behind it shows)."""
     e = empty("target", loc, rz, parent)
-    zc = r + 0.3
+    zc = r + stand
     rot = (pi / 2 - 0.14, 0, 0)
     cyl(r, 0.1, (0, 0.02, zc), "straw", rot=rot, parent=e, segs=16)
     for k in range(3):                 # the bindings round its rim

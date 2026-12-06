@@ -1,5 +1,21 @@
 # Art and Audio Spec
 
+> **The new look (2026-12-06, `docs/07` D38).** The game's art is now
+> full-colour renders of code-built 3D models in a sunlit painted style, not
+> indexed pixel art, and `docs/look/` governs it (`colour-sets.md` for the
+> format, then `ground.md`, `buildings.md`, `units.md`, `atmosphere.md`,
+> `ui.md`). It is drawn by default; with NEW ART off in the settings the old art
+> described below is drawn as before (D39). What this document no longer
+> governs: the indexed 256-colour palette (§2.4), the per-age variants (§2.5),
+> the terrain tiles (§3) and the UI art (§4). What still holds: the
+> projection and tile size (§1), the five authored facings mirrored to eight
+> (§2.1), the animation names, frame counts, timings and impact frames
+> (§2.2: the manifests count frames from 0, so the "frame 4" of the attack is
+> `impact: Some(3)`), the sprite classes of §2.3 as the base cell size (a
+> colour set is the class's size times its `scale`, or a `frame` of its own
+> when that is too small), and all of the audio (§5 onward), which the
+> revamp did not touch. Each section below says which side it is on.
+
 We cannot use Age of Empires' assets — they are Microsoft's. We can absolutely
 use the *techniques*, which are documented and unencumbered, and the visual
 language of late-90s isometric pixel art, which is not owned by anyone.
@@ -66,6 +82,12 @@ line of the wall it stands in.
 
 ### 2.3 Sizes
 
+*Still in force as the class table: a colour set's cell is its class's size
+times its `scale` (2 for buildings; 1 for units, authored at half
+resolution, D41), unless the set gives a `frame`
+(`docs/look/colour-sets.md`). The pixel sizes in the table are the old
+indexed art's.*
+
 | Subject | Sprite size at 1× |
 |---|---|
 | Villager, infantry | 40 × 48 px |
@@ -82,6 +104,12 @@ atlas manifest. Getting anchors wrong is the most common source of "sprites
 sliding around" bugs, so they are authored data, not a guess.
 
 ### 2.4 Palette and player colours
+
+*Superseded for the new look: its sets are RGBA with soft alpha, not
+indexed (`docs/look/colour-sets.md`). Player colour is a grey mask
+through the owner's eight-step ramp, which is still palette indices
+240–247 of the owner's row, so the player colours and their
+colour-blindness bars stand. The indexed rules below apply to the old art.*
 
 - **Indexed 256-colour palette**, one shared palette per architecture set.
   Restricting the palette is what makes independently produced art look like one
@@ -100,6 +128,12 @@ sliding around" bugs, so they are authored data, not a guess.
 - Index 0 is transparent.
 
 ### 2.5 Age variants
+
+*Superseded for the new look (D40): buildings have two tiers, an early
+look for the Stone and Tool Ages and a late one from the Bronze Age
+(`docs/look/buildings.md`, "Early looks"), and a unit has one look in every
+age (`docs/look/units.md`, "Which look"). The four-age walk below is the old
+art's.*
 
 Pillar 1 ("you can see your empire advance") lives here. Each building needs
 **one sprite per age it exists in** — not a recolour, a visibly different
@@ -131,6 +165,10 @@ and has the one look.
 
 ## 3. Terrain
 
+*Superseded for the new look by `docs/look/ground.md`: a texture per type
+blended across tile boundaries, moving water and scattered scenery. The
+text below is the old art's.*
+
 - **Terrain types:** grass, dirt, desert, sand/beach, shallow water, deep water,
   forest floor, snow. Each with **4 tile variants** to avoid visible tiling.
 - **Edge blending**: transitions between types via alpha masks, 8 directional
@@ -149,6 +187,10 @@ per type; the variants and mask transitions above are not built.
 ---
 
 ## 4. UI art
+
+*Superseded for the new look by `docs/look/ui.md`: a skin over the same
+layout, with a baked serif and sans face, and the pictures baked from the
+world's art. The text below is the old UI's.*
 
 - **Panel style:** carved stone and timber frames, warm neutrals, matching the
   era. High contrast against the world so the HUD reads instantly.

@@ -459,6 +459,7 @@ impl CombatFeedback {
                 slot: u32::MAX,
                 screen: false,
                 light: fog::VISIBLE,
+                stand: None,
             });
         }
         scene

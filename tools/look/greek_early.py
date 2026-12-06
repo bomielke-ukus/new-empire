@@ -20,6 +20,7 @@ import lib
 from lib import BLUE, blob, box, cyl, empty, mat, mesh, sphere
 import greek
 import early
+import stages_fix
 from greek import (amphora, basket, chicken, clumps, cloth, crate, flag, noisy, olive_tree, pithos, pot, rod,
                    sack, sack_pile, stone_pile, tint, timber_stack, hay_bale)
 from early import (THATCH, DAUB_LT, LOG, LOG_DK, daub, fieldstone, firewood, hide, hide_shield, hut_walls,
@@ -33,6 +34,12 @@ WALL_DK = (0.80, 0.70, 0.54)
 
 def wall_m():
     return daub(WALL, 0.10, 3.5)
+
+
+def stage_colours(r):
+    """The stages' blocks and rubble in the lime-washed daub and the thatch,
+    not in the shaded wall the idle picture shows most of (stages_fix.hint)."""
+    return stages_fix.hint(r, WALL, THATCH)
 
 
 def _yard(r, side=2.0, m="sand"):
@@ -106,6 +113,7 @@ def house(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, variant=0):
     thatch, a smoke hole on the ridge, a wattle yard with a pithos, firewood,
     a goat and the household's dyed blanket drying on the fence."""
     r = empty("gr_early_house", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r)
     z = 0.03
     x0, x1, y0, y1, h = -0.9, 0.3, 0.02, 0.9, 0.66
@@ -140,6 +148,7 @@ def town_center(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     wattle-fenced court with the common hearth, hides drying in the owner's
     colour, store jars, and the tall pole the village gathers under."""
     r = empty("gr_early_tc", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r, 3.0)
     z = 0.03
     # the megaron, long axis along Y, porch at -Y
@@ -198,13 +207,14 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     on posts at the back with racks of spears and clubs and hide shields in
     the owner's colour; the training dummy and a straw target in the yard."""
     r = empty("gr_early_barracks", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r)
     z = 0.03
     # the shed: a back wall of daub, posts in front, a thatch lean-to
     bx0, bx1, by0, by1, bh = -0.95, 0.95, 0.5, 0.92, 0.82
     hut_walls(r, bx0, bx1, by1 - 0.14, by1, bh + 0.3, z, wall_m(), 0.2)
     for x in (bx0, bx1):
-        box((0.12, by1 - by0, bh), (x - 0.06 * (1 if x < 0 else -1), (by0 + by1) / 2, z + bh / 2), wall_m(),
+        box((0.12, by1 - by0, bh), (x + 0.06 * (1 if x < 0 else -1), (by0 + by1) / 2, z + bh / 2), wall_m(),
             parent=r, bevel=0.02)
     for x in (-0.7, -0.1, 0.5):
         post(r, x, by0 - 0.06, bh, 0.045, z)
@@ -261,6 +271,7 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     the timber and the stone, baskets and sacks of grain and pithoi in the
     yard, the owner's colour on the hide over the logs."""
     r = empty("gr_early_storehouse", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r)
     z = 0.03
     x0, x1, y0, y1, h = -0.95, 0.15, 0.25, 0.95, 0.72
@@ -279,14 +290,14 @@ def storehouse(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     timber_stack((0.62, 0.45, z), 0, r, (4, 3, 2), 0.8, 0.055, tarp=player)
     stone_pile((0.6, -0.5, z), r, seed=3)
     # the yard: grain and jars
-    sack_pile((-0.62, -0.1, z), r, seed=2, colours=("wool", "linen"))
+    sack_pile((-0.58, -0.1, z), r, seed=2, colours=("wool", "linen"))
     for i, (x, y) in enumerate(((-0.12, -0.08), (0.05, -0.2), (-0.05, 0.08))):
         pithos((x, y, z), r, 0.46 - 0.04 * i)
     for i, (x, y) in enumerate(((-0.72, -0.55), (-0.5, -0.7), (-0.25, -0.58))):
         basket((x, y, z), r, 0.12, i, i + 2)
     greek.gold_pile((0.05, -0.65, z), r, seed=4, chest=False)
     wattle([(-0.95, -0.95), (0.95, -0.95)], r, 0.3, gap=(0, 0.35, 0.6), seed=6)
-    hide(r, (-0.85, -0.85, z), 0.3, 0.38, player, 0.0, seed=1)
+    hide(r, (-0.74, -0.84, z), 0.3, 0.38, player, 0.0, seed=1)
     return r
 
 
@@ -329,7 +340,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     thatch_hip(0.72, 0.72, 0.42, (0, 0, zc), r, over=0.12, ridge_frac=0.0, th=0.07, layers=2, seed=3)
     flag((0, 0, zc + 0.42), 0.6, player, r, w=0.5, fh=0.24, pennant=True, flags=flags)
     greek.brazier((0.14, 0.16, zb), r, 0.9)
-    early.ladder(r, (0.52, -0.05, 0.02), (0.4, -0.05, zp + 0.05), 0.18, 9)
+    early.ladder(r, (0.47, -0.05, 0.05), (0.38, -0.05, zp + 0.05), 0.18, 9)
     pithos((-0.25, -0.42, 0.05), r, 0.32)
     return r
 
@@ -494,16 +505,17 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     r = empty("gr_early_range", loc, rot_z, parent)
     _yard(r)
     z = 0.03
-    # the bank: earth heaped behind a wattle revetment
+    # the bank: earth heaped high behind a wattle revetment, the targets low
+    # before it, so the butt shows over and between them
     for i in range(6):
-        blob(0.2, (-0.86 + i * 0.26, 0.82, z + 0.12), ("earth", "grass_dry", "earth")[i % 3], (1.3, 0.9, 1.1), r,
+        blob(0.2, (-0.86 + i * 0.26, 0.76, z + 0.2), ("earth", "grass_dry", "earth")[i % 3], (1.3, 0.9, 1.9), r,
              i, 0.2, 1)
-    wattle([(-0.95, 0.66), (0.4, 0.66)], r, 0.5, seed=3)
+    wattle([(-0.95, 0.62), (0.4, 0.62)], r, 0.62, seed=3)
     for i in range(4):
-        blob(0.13, (-0.8 + i * 0.36, 0.56, z + 0.03), ("grass", "grass_dry")[i % 2], (1.3, 0.9, 0.5), r, 10 + i,
+        blob(0.13, (-0.8 + i * 0.36, 0.52, z + 0.03), ("grass", "grass_dry")[i % 2], (1.3, 0.9, 0.5), r, 10 + i,
              0.25, 1)
-    for i, x in enumerate((-0.72, -0.3, 0.12)):
-        early.target(r, (x, 0.42, z), 0.0, player, 0.21, 3, seed=i)
+    for i, x in enumerate((-0.74, -0.3, 0.14)):
+        early.target(r, (x, 0.36, z), 0.0, player, 0.17, 3, seed=i, stand=0.1)
     # lanes: sticks with rags; the shooting line a log on the ground
     for i, x in enumerate((-0.92, -0.51, -0.09, 0.32)):
         early.rag(r, (x, 0.3, z), 0.8 if i % 3 == 0 else 0.68, player, seed=i)
@@ -529,7 +541,7 @@ def archery_range(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     hay_bale((-0.55, -0.3, z), 0.3, r)
     early.hay_heap(r, 0.3, -0.35, z, 0.6, 2)
     pithos((0.72, -0.62, z), r, 0.36)
-    hide(r, (-0.86, -0.86, z), 0.28, 0.34, player, 0.0, seed=4)
+    hide(r, (-0.76, -0.86, z), 0.28, 0.34, player, 0.0, seed=4)
     return r
 
 
@@ -542,6 +554,7 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     its end, a paddock of rough rails with a horse in the owner's blanket,
     a trough hollowed from a log, hay."""
     r = empty("gr_early_stable", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r, m="earth")
     z = 0.03
     x0, x1, y0, y1, h = -0.95, 0.55, 0.36, 0.95, 0.78
@@ -570,9 +583,10 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
         e = greek.face((x, y, 0.44), rz, r)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, -0.02, 0.0), 0, e, hang=True, wave=0.01, nx=4)
         cloth(0.3, 0.22, mat(player, rough=0.8), (0, 0.02, 0.0), pi, e, hang=True, wave=0.01, nx=4)
-    greek._horse((0.52, -0.58, z), -0.9, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
-    early.log_trough(r, (-0.45, -0.6, z), 0.0, 0.55)
-    early.hay_heap(r, -0.55, -0.18, z, 0.75, 4)
+    # the horse at the paddock's left, side-on, where it hides no stall door
+    greek._horse((-0.6, -0.44, z), -3 * pi / 4, r, coat=(0.62, 0.38, 0.2), cloth=[mat(player, rough=0.8)])
+    early.log_trough(r, (0.48, -0.6, z), 0.0, 0.55)
+    early.hay_heap(r, 0.5, -0.2, z, 0.7, 4)
     pithos((-0.78, 0.08, z), r, 0.34)
     rag_x, rag_y = -0.93, 0.3
     early.rag(r, (rag_x, rag_y, z), 1.25, player, seed=7)
@@ -588,6 +602,7 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     fruit, pots and fleeces; goods on mats on the ground, pithoi and
     amphorae, a goat tethered to a post, a rag on a pole for a sign."""
     r = empty("gr_early_market", loc, rot_z, parent)
+    stage_colours(r)
     _yard(r)
     z = 0.03
     x0, x1, y0, y1, h = -0.95, 0.05, 0.42, 0.95, 0.64

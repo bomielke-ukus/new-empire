@@ -614,6 +614,13 @@ pub fn draw_sprites_with(
                     let v = (py - y0) as f32 + 0.5;
                     let (u, v) = (u / dw.max(1) as f32, v / dh.max(1) as f32);
                     let veil = fog.veil(u, v, (1.0 - v) * s.h);
+                    if let Ok(m) = std::env::var("VEILDBG") {
+                        let g = match m.as_str() {
+                            "foot" => f32::from(fog.foot) / 255.0,
+                            _ => veil,
+                        };
+                        return [(g * 255.0) as u8, (g * 255.0) as u8, (g * 255.0) as u8, c[3]];
+                    }
                     let o = atmosphere::sprite_colour(
                         f,
                         s.light,
@@ -753,6 +760,7 @@ mod tests {
                 slot: u32::MAX,
                 screen: true,
                 light,
+                stand: None,
             };
             draw_sprites(&mut img, &cam, &atlas, &pal, &[s]);
             img
@@ -802,6 +810,7 @@ mod tests {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         };
         draw_sprites(&mut small, &cam, &atlas, &pal, &[s]);
         assert_eq!(small.get(1, 1), one.get(1, 1));
@@ -1001,6 +1010,7 @@ mod tests {
                         } else {
                             crate::fog::EXPLORED
                         },
+                        stand: None,
                     }
                 })
                 .collect();
@@ -1239,6 +1249,7 @@ mod tests {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         };
         let atmo = Atmosphere {
             noise: &art.noise,

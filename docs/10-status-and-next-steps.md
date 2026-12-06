@@ -1,6 +1,6 @@
 # 10 — Status and next steps
 
-**As of 2026-09-13.** The living summary of where the project is and what
+**As of 2026-12-06.** The living summary of where the project is and what
 comes next, for anyone joining or checking in. The roadmap (`docs/06`) holds
 the milestone definitions and their acceptance tests; this document says
 which of them are done, what was learned, and what the next steps are. Update
@@ -15,7 +15,8 @@ dropped from CI on 2026-09-21.
 
 ## 1. Where we are
 
-Six milestones landed; the vertical slice wants only the feel pass, M7.
+Seven milestones landed (M0 to M6); M7, the feel pass, is in progress, M8 and
+M9 are built and await the owner's play, and the new look (below) is merged.
 
 | Milestone | Status | Acceptance |
 |---|---|---|
@@ -26,10 +27,10 @@ Six milestones landed; the vertical slice wants only the feel pass, M7.
 | M4 — Combat | **Landed 2026-09-13** | Two forces of 40 fight; counters work; no unit stalls in the acceptance arena; native readability approved |
 | M5 — An opponent | **Landed 2026-09-18** | 20 headless AI-vs-AI matches, Hard beats Easy 18 of 20: 20 of 20, 18 by elimination, in CI |
 | M6 — Game shell | **Landed 2026-09-19** | Configure, play, save, reload and watch a replay without a terminal: the run in `crates/app/src/tests.rs`; the owner played the Mac build 2026-09-20 |
-| M7 — The feel pass | **In progress since 2026-09-20** | Chunks 1–5 landed: audio, the score, visual feedback, tooltips and hints, the performance pass; the `RM-M7-01` playtest is the owner's (§4d); the sprite art is code-built (`docs/08` §9) for every unit, building and node, and the ground has a rendered grain |
+| M7 — The feel pass | **In progress since 2026-09-20** | Chunks 1–5 landed: audio, the score, visual feedback, tooltips and hints, the performance pass; the `RM-M7-01` playtest is the owner's (§4d). The sprite art is the **new look** since 2026-12-06 (`docs/look/`, `docs/07` D38): full-colour renders of code-built 3D models, on by default; the old indexed art stays behind the NEW ART setting (D39). Every sound is still a synthesised placeholder |
 | M8 — Breadth | **Built 2026-10-05** | Every item in `docs/06` M8; the owner's playtest is to come |
 | M9 — Content | **Built 2026-10-05**, awaiting the owner's play | Campaigns, the learning campaign, the editor, two historical campaigns (`docs/07` D35) |
-| M10 — Multiplayer | Not started | Moved out of M9 (D35) |
+| M10 — Multiplayer | **Paused 2026-12-06** | Moved out of M9 (D35); paused on the owner's word, not cancelled (D42). The lockstep architecture (D3) stays |
 
 The Mac checks of 2026-09-12 exercised the economy and age progression
 (§3, row 4), then the native combat/siege window (work record below).
@@ -75,13 +76,24 @@ building coming down raises a cloud over its rubble; a site rises in
 three stages under hammering villagers; a bush thins and a vein shrinks
 as they are used; a tree falls toward whoever felled it; an attack on
 your own out of view is a red chevron at the screen's edge, and a
-flash on the minimap; a loss pings the minimap. The villagers,
-soldiers, riders, buildings, walls, gates, trees, bushes, veins and the
-herd are rendered models, a wall's tiles joined into one run; a
-villager chops, mines, picks, hoes and hammers at its job and walks
-its load home on its shoulder or in its arms; the ground's colours
-blend from type to type under a rendered grain of grass blades,
-pebbles, cracked hardpan, ripples, leaf litter or drifts. Every unit, building and technology button has a tooltip
+flash on the minimap; a loss pings the minimap. The world is drawn in the
+new look (2026-12, `docs/look/`): a sunlit painted diorama in full
+colour, not the old 8-bit indexed art. The ground is painted from
+textures that blend across tile boundaries along a wobbling edge, with
+water that drifts and foams at the shore, scattered flowers, tufts, rocks,
+scrub and reeds, and five looks of tree. Each of the four architectures
+has its buildings, humble in the Stone and Tool Ages and grand from the
+Bronze Age; they rise in three stages, fall to rubble, fly a waving flag
+in the owner's colour, smoke from their hearths and burn when hurt. The
+villagers, soldiers, riders, siege engines, ships and animals are figures
+on a shared rig: a villager chops, mines, picks, hoes and hammers at its
+job and walks its load home on its shoulder or in its arms. Ground never
+seen is a soft haze that reveals nothing hidden, ground remembered is
+cool and faded, cloud shadows drift over the land, and the screens and
+the HUD are parchment and bronze with a serif face and pictures of the
+art on their buttons. SETTINGS has a NEW ART row (from the next start)
+and, with it on, an ATMOSPHERE row; with NEW ART off the game draws the
+old art to the pixel (D39). Every unit, building and technology button has a tooltip
 with its cost, time, what it counters and what counters it, and its
 key. Five first-time hints come in context, each at most twice, and
 SETTINGS turns them off. A refused click flashes the resource it is
@@ -105,6 +117,9 @@ Work has run as three streams that merge into this branch:
   `tools/render/` and rendered through it, and the ground carries a grain
   rendered from modelled patches (`docs/07` D28). Buildings, villagers and
   infantry change their look with their owner's age (`docs/07` D29).
+  **Since 2026-12-06 this is the old art:** the new look (`docs/look/`,
+  D38) is drawn by default and `tools/look` builds it; the indexed pipeline
+  and `atlas` stay, and draw when NEW ART is off.
 - **Test and automation** (`docs/09`): CI runs the unit and behaviour tests,
   the replay corpus, the golden images, requirement traceability, the perf
   budget, generated-file drift, CLI-caller and workflow checks, and the art
@@ -2471,12 +2486,104 @@ From the owner's look at playtest-8:
   row now says LOCKED inside it, and the rule is said once inside the
   panel. The app test checks nothing is drawn past the panel's edge.
 
+### Work record: the new look (2026-11 to 2026-12)
+
+Pull request #28, merged 2026-12-06 (merge commit `4025add`); work from
+2026-11-10. The owner's direction (`docs/07` D38): drop the aim of looking
+like the original, and make a sunlit painted diorama instead. The art is
+code-driven 3D models, built in Blender as a module by `tools/look` and
+rendered to full-colour sprites. The simulation is untouched (`crates/sim`
+has no changes); the specs are `docs/look/*.md`, one per phase.
+
+- **Phase 1, the renderer's colour sets** (`docs/look/colour-sets.md`):
+  sprite sets in `assets/look`, RGBA with soft alpha, a shadow in the
+  picture and a player-colour mask (the owner's eight-step ramp applied
+  through the mask's grey), drawn by the GPU renderer and the software
+  rasteriser alike. They sit on their own atlas pages, packed by a
+  skyline packer, which fall back to smaller pages on a GPU with a small
+  texture limit.
+- **Phase 2, the ground** (`ground.md`): a texture per ground type blended
+  across tile boundaries along a wobbling edge, a broad tint over tens of
+  tiles, water that drifts with foam at the shore, scenery scattered from
+  the map's seed (flowers, tufts, rocks, scrub, reeds) and five looks of
+  tree.
+- **Phase 3, the buildings** (`buildings.md`): 18 kinds for each of four
+  architectures (Greek, Egyptian, Mesopotamian, Asian), each with its three
+  construction stages and rubble made from the one model; waving flags
+  in the owner's colour, chimney smoke, and fire that grows as a building
+  is hurt. Two tiers (D40): an early look for the Stone and Tool Ages
+  (38 sets) and the late one from the Bronze Age, switched on the age-up.
+- **Phase 4, the units** (`units.md`): every unit, ship, animal and
+  resource on a shared rig, keeping the old sets' animation names, frame
+  counts, timings and impact frames; the villager's tasks and loads; one look
+  per kind (D40), authored at half the buildings' resolution (D41), the
+  decay synthesised from the death's last frame.
+- **Phase 5, the atmosphere** (`atmosphere.md`): fog as a soft haze that
+  shows nothing the fog rules hide, remembered ground cool and faded, the
+  ground fading out past the map's edge, cloud shadows, glints on deep
+  water, a gentle grade on the world only; new arrows, stones, sparks,
+  dust, splashes on water, and flocks of birds.
+- **Phase 6, the UI** (`ui.md`): a skin, not a redesign: parchment panels,
+  a baked open-licensed face (Carlito and Caladea, SIL OFL), pictures of the
+  art on buttons and in the selection panel, a view box on the minimap.
+  Layout, hit boxes, text and keys are the old UI's.
+- **Memory and loading**: a match loads only its sides' units, their
+  architectures and the building tiers their ages need. A tier change is
+  built on a background thread and uploaded 16 MiB a frame; the HUD's
+  pictures are baked from the loaded sets with the atlas. A start with the new art
+  no longer builds the old atlas first.
+
+**How it is switched.** On by default (D39). SETTINGS has NEW ART (from the
+next start) and, with it on, ATMOSPHERE. Off, the old art is drawn and
+`assets/look` is not read. `mapview` takes `--look 1`, `--civ`, `--age`,
+`--time` and `--atmo`, and has new scenarios.
+
+**What was verified.** CI on the head commit: lint, tests on Ubuntu and
+macOS, soak, performance, AI acceptance and cross-platform hashes. Every
+pre-existing golden image still matches with NEW ART off. Twelve new look
+golden images (`docs/09` §4.5). GPU drawing compared with the software
+rasteriser on an emulated adapter (`crates/render/tests/headless.rs`:
+colour frames, the textured ground, the skinned HUD, the atmosphere). The
+owner played playtest builds 10 to 12 on Apple Silicon.
+
+**What was not.** Frame rate on a real GPU: no number exists. The staged
+atlas upload on ageing up has been measured only on an emulated adapter
+(1.3 to 1.5 ms per 8 MiB slice, the first slice 130 to 160 ms there).
+
+**Known limits.**
+
+- Units are authored at half the buildings' resolution (D41), so they are
+  softer zoomed in.
+- Sprite textures for a two-civilisation match are about 180 to 200 MiB
+  (Greeks against Egyptians: 180.0 MiB before the Bronze Age, 200.0 while a
+  side's late tier is loaded beside its early one; `docs/look/buildings.md`,
+  "Only the tiers in use"), against 128 MiB for the old art. Compressed
+  textures (BC7) were evaluated and not built.
+- The atmosphere costs frame time on a slow machine; the settings row turns
+  it off (`atmosphere.md`, "Cost"). Measured on the software path: a whole
+  `mapview` run on a fogged start took about 1.8 s against 1.2 s without it.
+- While the viewer remembers an enemy building from before the Bronze Age,
+  that architecture's early tier stays loaded.
+- `docs/look/` records no list of open visual defects. What it lists as not
+  done: no ambient-occlusion blobs, no band or reflection under ships and
+  docks, no butterflies or leaves (`atmosphere.md`), and the mask texture
+  not cut down to the frames that use it, 7 MiB (`buildings.md`, "Memory").
+
+**Next.** Audio: every sound is still a synthesised placeholder (`docs/07`
+Q7); a pass of offline-synthesised recordings is starting, in `crates/audio`,
+`tools/sound` and `assets/sounds`. Small visual follow-ups from the owner's
+playtests. Multiplayer is paused (D42).
+
 ### Resume here next session
+
+**The new look is in** (above, 2026-12-06), on by default. Next: the
+recordings pass for audio, small visual follow-ups, and the owner's
+playtests. **M10, multiplayer, is paused** (D42), not the next step.
 
 **M9 is built** (`docs/07` D35): scenarios and campaigns, the learning
 campaign, the scenario editor, and the two historical campaigns. The
 three questions it raised are answered and built (D36, above). Next:
-the owner plays them; then M10, multiplayer.
+the owner plays them.
 
 **The safeguards are in** (above): resource conservation checked every
 tick, two fuzz targets, the map sweep and the nightly job. Watch the
@@ -2676,7 +2783,8 @@ verified headless before anyone hears or sees it on the Mac:
 three ages and its animations (`docs/06` M7 bullets 2 and 3). They are
 the art pipeline's step 3 (`docs/08` §9). The owner chose on 2026-09-25
 to have them modelled here by code; every kind the simulation has is
-done (the work records above), and what is left of them is in §5.
+done (the work records above); on 2026-12-06 the art became the new look
+(work record above, D38). What is left of them is in §5.
 
 ---
 
@@ -2685,7 +2793,8 @@ done (the work records above), and what is left of them is in §5.
 Stated so they are not rediscovered.
 
 - **Every sound is a placeholder** (`docs/07` Q7): synthesised tones and
-  noise, the stems and the beds included. Recordings under
+  noise, the stems and the beds included. A pass of offline-synthesised
+  recordings is starting (2026-12). Recordings under
   `assets/sounds/<cue>/`, `stem-title/`, `stem-<age>/`, `stem-combat/` and
   `bed-<kind>/` replace them by name.
 - **The title theme is a placeholder too** (2026-10-04): a slow drone,
@@ -2699,7 +2808,9 @@ Stated so they are not rediscovered.
 - **`RM-M7-01` is unrun.** The sheet is written (`docs/09` §9.1); the
   six players are the owner's, and `RM-M7` stays out of the traceability
   gate until their tally is in.
-- **The art is code-built** (`docs/08` §9), rounded and textured but
+- **The art:** the new look is drawn by default (work record above); the
+  rest of this item describes the **old art**, still in the repo and drawn
+  with NEW ART off. It was code-built (`docs/08` §9), rounded and textured but
   simple in form: every unit,
   building and node the simulation has is modelled, with its deaths,
   construction stages and rubble. The ground is blended colour under one
@@ -2709,7 +2820,9 @@ Stated so they are not rediscovered.
   Buildings have the four architectures of `docs/07` D34; the units have
   one look for every civilization. A modeller's work can replace any set
   by name.
-- **The sprite atlas fills a page and a sliver** (8170 rows of the first
+- **The sprite atlas fills a page and a sliver** (the old art's indexed
+  atlas, with NEW ART off; with it on the colour pages are sized per match,
+  `docs/look/colour-sets.md`) (8170 rows of the first
   8192-row page and 164 of the second; 215 sets): two layers of a texture
   array, 128 MB, of which the second is nearly empty. Packing tighter than
   shelves sorted by height (a skyline packer) would likely bring it back to
@@ -2723,7 +2836,9 @@ Stated so they are not rediscovered.
   (the owner has no Intel Mac, so none is planned). The icon is the
   rendered Town Center (`tools/render/icon.py`, 2026-10-04).
 - The age-up **fanfare** waits for audio (M7). The sweep and banner exist.
-- **The ages restyle, they do not rebuild** (`docs/07` D29): a
+- **The ages restyle, they do not rebuild** (`docs/07` D29; the old art:
+  the new look has an early and a late building tier and one look per unit
+  kind, D40): a
   building keeps its shape through the four ages and changes its
   materials and trim; a figure keeps its body and changes its dress. The
   ranged soldiers and the riders have one look in every age.

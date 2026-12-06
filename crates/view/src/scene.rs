@@ -73,6 +73,12 @@ pub struct SpriteInstance {
     /// Light out of 255: full for what is in sight, [`fog::EXPLORED`] for
     /// what is drawn from memory.
     pub light: u8,
+    /// The ground point (world-screen px) whose fog the sprite takes in
+    /// place of the one at its own foot: the foot of the building a smoke,
+    /// flag or fire belongs to, so the effect is hazed as the building is
+    /// (`docs/look/atmosphere.md`, "Sprites in the haze"). `None` for
+    /// every sprite that stands on its own.
+    pub stand: Option<(f32, f32)>,
 }
 
 impl SpriteInstance {
@@ -453,6 +459,7 @@ impl Scene {
                 slot: i as u32,
                 screen: false,
                 light: fog::VISIBLE,
+                stand: None,
             };
             // Rising: only the lower part of the building is there yet.
             if let (Some(stage @ 1..=2), None) = (stage, own_stage) {
@@ -957,6 +964,7 @@ fn waypoint_marks(
             slot: u32::MAX,
             screen: false,
             light: 255,
+            stand: None,
         });
     };
     for &slot in selected {
@@ -1184,14 +1192,17 @@ fn push_effects(
         let Some(frame) = atlas.effect(effect, clock.wrapping_add(phase)) else {
             continue;
         };
-        sprites.push(overlay(
+        let mut fx = overlay(
             frame,
             gx + p.dx,
             gy + p.dy,
             owner_row,
             depth + FX_DEPTH + k as f32 * 0.001,
             u32::MAX,
-        ));
+        );
+        // Hazed as the building is, not by the ground under the effect.
+        fx.stand = Some((gx, gy));
+        sprites.push(fx);
     }
 }
 
@@ -1276,6 +1287,7 @@ pub(crate) fn overlay(
         slot,
         screen: false,
         light: fog::VISIBLE,
+        stand: None,
     }
 }
 

@@ -173,7 +173,7 @@ main job over time, and what turns the soak from a one-off run into a ratchet.
 
 ### 4.5 Rendering
 
-Twenty-seven scenes rendered through `tools/mapview` and compared against committed
+Forty-two scenes rendered through `tools/mapview` and compared against committed
 PNGs with a tolerance. The test drives the binary rather than the rendering
 library, because the command line is what CI invokes and what a developer
 types.
@@ -184,6 +184,33 @@ vary between runners, so a pixel difference means the renderer changed rather
 than that the machine did. A separate test asserts two renders of the same
 scene are byte-identical, because a golden test on a non-deterministic renderer
 is a coin toss.
+
+**The look goldens** (2026-12-06, `docs/look/`). Twelve of the forty-two are
+the new look, drawn with `--look 1`: `look-coast` (the ground), `look-town`
+and `look-town-early` (the Greek town in the Iron and the Tool Age),
+`look-stages` (construction stages and rubble), `look-burning` (smoke and
+fire), `look-phalanx` (the units), `look-battle` and `look-battle-flat` (the
+atmosphere on, and off with `--atmo 0`), `look-zoomed-out`, `look-hud`,
+`look-title-screen` and `look-setup-screen` (the UI skin). The thirty
+recorded before the revamp are drawn with the new art off and did not change
+with it, which is what shows the old art still draws as it did (`docs/07`
+D39). The scenes the look draws depend on the art in `assets/look`, so
+re-exporting a set (`tools/look/export_all.py`) can move them.
+
+**GPU against the rasteriser.** The golden images cannot say whether the GPU
+draws what the rasteriser does, so `crates/render/tests/headless.rs` draws
+the same scene with both on whatever adapter wgpu finds (a software Vulkan
+driver in CI) and compares the pixels, for a colour frame
+(`a_colour_frame_draws_as_the_rasteriser_draws_it`, with the atlas also
+uploaded in place of another), the textured ground
+(`the_textured_ground_draws_as_the_rasteriser_draws_it`), the skinned HUD
+(`the_skinned_hud_draws_as_the_rasteriser_draws_it`, no pixel more than three
+steps apart) and the atmosphere
+(`the_atmosphere_draws_as_the_rasteriser_draws_it`, mean channel difference
+about 0.4). The tests return without checking when the machine has no adapter.
+`atlas_upload_report` is an ignored report on the staged atlas upload, not a
+check. Nothing here is a frame-rate measurement on a real GPU, which is
+still owed (`docs/10`).
 
 ### 4.6 Robustness
 
@@ -928,7 +955,9 @@ session length, and whether they start a second match. The sheet is §9.1.
 the renderer and proves nothing about a GPU driver. `crates/render/tests/headless.rs`
 closes part of that gap: it builds every wgpu pipeline on a real device and
 renders a frame, on a software Vulkan driver in the Linux job and on Metal on
-the macOS runner. What it cannot prove is the window, the swapchain and the
+the macOS runner, and since the new look (§4.5) compares what the GPU draws with
+what the rasteriser does for the colour sprites, the ground, the HUD skin and
+the atmosphere. What it cannot prove is the window, the swapchain and the
 input path, so one pass on real Mac hardware per milestone stays, recording
 the macOS version, hardware and display/GPU setup.
 
