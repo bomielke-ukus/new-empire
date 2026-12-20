@@ -712,6 +712,109 @@ fn the_pause_menu_pauses_and_resigning_ends_the_match_on_the_results_screen() {
     assert!(app.opponents.is_empty() && !app.menu);
 }
 
+/// Replaces element `k` of the entity-store column `col` in a save's text.
+fn edit_column(text: &str, col: &str, k: usize, value: &str) -> String {
+    let world = text.find("world:(").expect("a save has a world");
+    let open = format!("{col}:[");
+    let start = world + text[world..].find(&open).expect("the column") + open.len();
+    let b = text.as_bytes();
+    let (mut i, mut depth, mut n, mut elem) = (start, 0i32, 0, start);
+    loop {
+        match b[i] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' if depth > 0 => depth -= 1,
+            b',' | b']' if depth == 0 => {
+                if n == k {
+                    return format!("{}{}{}", &text[..elem], value, &text[i..]);
+                }
+                n += 1;
+                elem = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// A save edited by hand is refused on the LOAD GAME screen with the
+/// reason, and the game stays there, when its world is incoherent; when it
+/// is coherent, however odd, it loads, plays on and draws. The second case
+/// is the one that crashed: a Town Center handed to a player the match
+/// does not have panicked the first time it finished training a unit.
+///
+/// REQ: TA-SAVE-01
+#[test]
+fn a_hand_edited_save_is_refused_on_the_load_screen_or_plays_and_draws() {
+    let dir = scratch("edited-saves");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::new();
+    app.camera.viewport = (1280.0, 720.0);
+    app.input.edge_scroll = false;
+    app.saves_dir = dir.clone();
+    app.replays_dir = scratch("edited-saves-replays");
+    app.setup.seed = 3;
+    app.setup.opponents = vec![Difficulty::Hard];
+    app.shell = Shell::Setup;
+    app.preview();
+    press(&mut app, ShellAction::Start);
+    let now = Instant::now();
+    for _ in 0..300 {
+        app.tick_once(now);
+    }
+    // The opponent's Town Center, which it keeps training villagers from.
+    let w = app.sim.world();
+    let live = || w.slots().map(|s| s.index());
+    let town = live()
+        .find(|&i| w.kind[i] == kinds::TOWN_CENTER && w.owner[i] == 1)
+        .expect("the opponent has a Town Center");
+    assert!(
+        w.production[town]
+            .as_ref()
+            .is_some_and(|p| !p.queue.is_empty()),
+        "the opponent's Town Center should be training, or the second case tests nothing"
+    );
+    let villager = live()
+        .find(|&i| w.kind[i] == kinds::VILLAGER && w.owner[i] == 0)
+        .expect("a villager of ours");
+    assert!(!app.keyboard_input(KeyCode::F5, ElementState::Pressed, false));
+    let saved = save::list(&dir);
+    assert_eq!(saved.len(), 1);
+    let text = std::fs::read_to_string(&saved[0].path).unwrap();
+
+    // Named newer than the real save, so they list first: the handed-over
+    // Town Center at row 0, the incoherent world at row 1.
+    let off_map = edit_column(&text, "pos", villager, "(x:2147483647,y:2147483647)");
+    std::fs::write(dir.join("20990101-000001-seed3-tick300-p2.ron"), off_map).unwrap();
+    let handed = edit_column(&text, "owner", town, "7");
+    std::fs::write(dir.join("20990101-000002-seed3-tick300-p2.ron"), handed).unwrap();
+
+    app.quit_to_title();
+    press(&mut app, ShellAction::LoadGame);
+    assert_eq!(app.saves.len(), 3);
+
+    // Incoherent: refused, with the reason, and the game stays put.
+    press(&mut app, ShellAction::Load(1));
+    assert_eq!(app.shell, Shell::Load);
+    let err = app.load_error.clone().expect("the refusal is shown");
+    assert!(
+        err.contains("inconsistent") && err.contains("outside the map"),
+        "{err}"
+    );
+    draw(&mut app);
+
+    // Coherent but odd: it loads, plays on with its opponent, and draws.
+    press(&mut app, ShellAction::Load(0));
+    assert_eq!(app.shell, Shell::Match, "{:?}", app.load_error);
+    assert_eq!(app.sim.world().owner[town], 7);
+    for t in 0..600 {
+        app.tick_once(now);
+        if t % 50 == 0 {
+            draw(&mut app);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A match saved from the pause menu or with F5 is listed on the title's
 /// LOAD GAME screen, newest first, and resumes at its tick with its
 /// opponents and its camera; a save from another build is refused on

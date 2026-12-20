@@ -240,6 +240,38 @@ Its first run found a panic: a water map smaller than 73 tiles a side
 asked `clamp` for a minimum above its maximum (`mapgen::pour`), fixed, and
 pinned by `every_map_type_generates_at_the_smallest_sizes`.
 
+**A save edited by hand** (2026-12-20). A save is a file too, and reading
+one now checks the snapshot's invariants (`Save::check`, which is
+`Simulation::check`) as well as its versions and its log, so an
+incoherent world — a unit off the map, negative health, a garrison in a
+building that cannot hold it — is refused on the LOAD GAME screen with
+the reason. It costs a few hundredths of a millisecond. `Save::verify`,
+which replays the whole match to prove the snapshot genuine, is not run
+on load: measured, it takes about 5 s for a 45-minute two-player match
+and 19 s or more for eight players on a large map. `crates/save/tests/snapshot_fuzz.rs`
+holds three properties:
+
+- every save the game writes reads back — six map types, sizes, player
+  counts and difficulties, water maps included — so the check refuses no
+  real match;
+- every numeric column of the entity store, on a unit and on a building,
+  set to each value that fits its type and makes no sense in it, plus a
+  whole side handed to a missing player, is refused or plays on with its
+  opponents thinking;
+- 600 random edits anywhere in the file, likewise.
+
+The targeted edits found a panic the random ones never reached: a
+building of a player the match does not have crashed on finishing a unit,
+because production indexed the players by its owner unchecked — as did a
+villager's deposit and a trade boat's purchase and sale. All four now
+treat a side with no player as `recount_population` always did, and each
+is pinned by a test that fails without its guard
+(`a_gatherer_of_a_side_with_no_player_keeps_its_load_rather_than_crashing`,
+`a_trade_boat_of_a_side_with_no_player_waits_rather_than_crashing`). The
+app's `a_hand_edited_save_is_refused_on_the_load_screen_or_plays_and_draws`
+carries one edit of each kind through the real load screen and on into
+rendering.
+
 ---
 
 ## 5. What is tested when it lands
@@ -1074,9 +1106,12 @@ Stated rather than left to be discovered.
   it at four widths. The `narrow-hud-overlap` golden keeps its name and now
   shows the reflow.
 - ~~**No fuzzing.**~~ Two targets, the replay reader and the command
-  stream, since 2026-10-07 (§4.6). A save file's snapshot is not fuzzed:
-  it is the simulation's own serialised state, and a hand-corrupted one
-  may still panic when played on.
+  stream, since 2026-10-07 (§4.6). ~~A save file's snapshot is not
+  fuzzed.~~ Since 2026-12-20 it is edited by hand on every run
+  (`crates/save/tests/snapshot_fuzz.rs`, §4.6), and that found the panic
+  this line warned of: a building of a player the match does not have
+  crashed on finishing a unit. Fixed. The snapshot has no cargo-fuzz target
+  yet; its edits are seeded and targeted rather than coverage-guided.
 - ~~**No nightly job.**~~ `nightly.yml` since 2026-10-07 (§3).
 - **GPU/window coverage remains bounded.** The real-device render test may
   skip if no adapter exists. The recorded Mac economy, siege and 40-versus-40

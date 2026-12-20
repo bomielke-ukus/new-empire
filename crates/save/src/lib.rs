@@ -4,6 +4,16 @@
 //! [`Save::replay`] is what `simrunner verify` reads from a save, and
 //! [`Save::verify`] checks that the snapshot is what its own replay gives.
 //!
+//! Reading a save checks it twice, both cheaply: its command log is
+//! validated as a replay, and its snapshot's own invariants are checked
+//! ([`Save::check`]), so a hand-edited file whose world is incoherent — a
+//! unit off the map, negative health — is refused on the load screen with
+//! the reason rather than loaded. (Such a world mostly does not crash the
+//! game: the simulation is defensive against nonsense state, and
+//! `tests/snapshot_fuzz.rs` holds it to that.) [`Save::verify`] is the
+//! stronger proof and is not run on load: it replays the whole match, which
+//! on a long eight-player game takes tens of seconds.
+//!
 //! Files are RON, as replays are, compact rather than pretty: a snapshot
 //! of a Tiny map after ten minutes is a few hundred kilobytes of text,
 //! read by machines. The
@@ -12,7 +22,7 @@
 
 use ai::Opponent;
 use serde::{Deserialize, Serialize};
-use sim::{Replay, ReplayError, Simulation, STATE_VERSION};
+use sim::{Replay, ReplayError, Simulation, Violation, STATE_VERSION};
 use std::path::{Path, PathBuf};
 
 /// The save file's own layout: the fields of [`Save`]. Bump it when they
@@ -108,6 +118,9 @@ pub enum SaveError {
     Io(String),
     /// The command log inside is ill-formed.
     Replay(ReplayError),
+    /// The snapshot breaks one of the simulation's own invariants, so the
+    /// world it describes is incoherent: a hand-edited file, most likely.
+    Inconsistent(Violation),
     /// The snapshot is not what its own replay gives.
     Diverged {
         /// The tick of the snapshot.
@@ -134,6 +147,7 @@ impl core::fmt::Display for SaveError {
             SaveError::Parse(e) => write!(f, "could not parse: {e}"),
             SaveError::Io(e) => write!(f, "{e}"),
             SaveError::Replay(e) => write!(f, "the command log is ill-formed: {e}"),
+            SaveError::Inconsistent(v) => write!(f, "the saved match is inconsistent: {v}"),
             SaveError::Diverged {
                 tick,
                 snapshot,
@@ -200,12 +214,27 @@ impl Save {
     }
 
     /// Reads a save. The versions are checked before the snapshot is
-    /// parsed, and the command log inside is validated as a replay.
+    /// parsed, the command log inside is validated as a replay, and the
+    /// snapshot is checked ([`Save::check`]).
     pub fn from_ron(text: &str) -> Result<Save, SaveError> {
         summary(text)?;
         let save: Save = ron::from_str(text).map_err(|e| SaveError::Parse(e.to_string()))?;
         save.replay().validate().map_err(SaveError::Replay)?;
+        save.check()?;
         Ok(save)
+    }
+
+    /// Whether the snapshot is coherent: the simulation's own invariants
+    /// ([`Simulation::check`]) hold on it.
+    ///
+    /// Cheap — proportional to the entities, a few hundredths of a
+    /// millisecond on an eight-player map — so every read runs it. It says
+    /// the snapshot is *coherent*, not that it is *genuine*: a consistent
+    /// world with its stockpile edited still passes. [`Save::verify`]
+    /// proves genuineness by replaying the match, at a cost proportional to
+    /// its length.
+    pub fn check(&self) -> Result<(), SaveError> {
+        self.sim.check().map_err(SaveError::Inconsistent)
     }
 
     /// The match so far as a replay: everything issued up to the save.
