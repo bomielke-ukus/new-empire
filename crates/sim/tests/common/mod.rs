@@ -61,3 +61,19 @@ pub fn move_to(player: PlayerId, ids: Vec<EntityId>, target: Vec2Fx) -> Command 
         kind: CommandKind::Move { ids, target },
     }
 }
+
+/// The same match with `ids` handed to side `to`, which the match does not
+/// have. Only a hand-edited save or scenario makes such a side, so this
+/// does it the way such a file would: through the text.
+pub fn handed_to(sim: &Simulation, ids: &[EntityId], to: u8) -> Simulation {
+    let mut text = ron::to_string(sim).expect("a match serialises");
+    let world = text.find("world:(").expect("a match has a world");
+    let start = world + text[world..].find("owner:[").expect("an owner column") + "owner:[".len();
+    let end = start + text[start..].find(']').expect("the column ends");
+    let mut owners: Vec<String> = text[start..end].split(',').map(str::to_string).collect();
+    for id in ids {
+        owners[index_of(sim, *id)] = to.to_string();
+    }
+    text.replace_range(start..end, &owners.join(","));
+    ron::from_str(&text).expect("the edited match reads")
+}

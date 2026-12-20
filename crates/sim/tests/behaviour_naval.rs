@@ -702,3 +702,99 @@ fn a_trade_boat_does_not_trade_at_home() {
         Order::Idle
     ));
 }
+
+/// The same match with `player`'s wood emptied, through the text as above.
+fn without_wood(sim: &Simulation, player: usize) -> Simulation {
+    let mut text = ron::to_string(sim).expect("a match serialises");
+    let players = text.find("players:[").expect("a match has players");
+    let mut at = players;
+    for _ in 0..=player {
+        at += text[at..].find("stockpile:(").expect("a stockpile") + "stockpile:(".len();
+    }
+    let end = at + text[at..].find(')').expect("the stockpile ends");
+    let mut amounts: Vec<String> = text[at..end].split(',').map(str::to_string).collect();
+    amounts[Resource::Wood.index()] = "0".into();
+    text.replace_range(at..end, &amounts.join(","));
+    ron::from_str(&text).expect("the edited match reads")
+}
+
+/// A trade boat and its home Dock handed to a side with no player wait
+/// rather than crash: there is no stockpile to pay the wood from on the way
+/// out, or to put the gold in on the way home. Both halves of the trip are
+/// handed over, and the ledger must still balance afterwards — a load that
+/// vanished would be a crash put off, not prevented.
+///
+/// REQ: GD-NAVAL-04
+#[test]
+fn a_trade_boat_of_a_side_with_no_player_waits_rather_than_crashing() {
+    let mut sim = coast();
+    let (hx, hy) = dock_site(&sim);
+    let home = put(&mut sim, 0, kinds::DOCK, hx, hy);
+    let n = sim.map().width();
+    let fp = kinds::info(kinds::DOCK).footprint as i32;
+    let here = sim.water_grid().nearest_passable(hx, hy, 4, None).unwrap();
+    let (mx, my) = (0..n)
+        .flat_map(|y| (0..n).map(move |x| (x, y)))
+        .filter(|&(x, y)| (x - hx).abs().max((y - hy).abs()) >= 25)
+        .filter(|&(x, y)| sim.can_place(1, kinds::DOCK, x, y).is_ok())
+        .find(|&(x, y)| {
+            sim::nav::footprint_ring(x, y, fp).iter().any(|&t| {
+                sim.water_grid().passable(t.0, t.1) && sim.water_grid().connected(here, t)
+            })
+        })
+        .expect("a second Dock site on the same sea");
+    let market = put(&mut sim, 1, kinds::DOCK, mx, my);
+    let boat = put(&mut sim, 0, kinds::TRADE_BOAT, here.0, here.1);
+    let trade = Command {
+        player: 0,
+        kind: CommandKind::Trade {
+            ids: vec![boat],
+            dock: market,
+        },
+    };
+    let carry = |sim: &Simulation| sim.world().carry[index_of(sim, boat)];
+
+    // Outbound and empty. A boat stands at home empty in its trade order
+    // only while its side has no wood to sell, so the side has none here;
+    // that is the moment it is handed over.
+    let mut out = without_wood(&sim, 0);
+    out.issue(trade.clone());
+    run(&mut out, 60);
+    assert!(
+        matches!(
+            out.world().order[index_of(&out, boat)],
+            Order::Trade { out: true, .. }
+        ) && carry(&out).is_none(),
+        "the boat should be waiting at home for wood, or this half tests nothing"
+    );
+    let mut out = handed_to(&out, &[boat, home], 7);
+    run(&mut out, 600);
+    assert_eq!(
+        carry(&out),
+        None,
+        "nothing to pay the wood from, so nothing loaded"
+    );
+    out.check()
+        .expect("the invariants hold, the ledger's included");
+
+    // Inbound with gold aboard: handed over on the way home.
+    sim.issue(trade);
+    for _ in 0..12_000 {
+        sim.step();
+        if matches!(carry(&sim), Some((Resource::Gold, _))) {
+            break;
+        }
+    }
+    let Some((Resource::Gold, gold)) = carry(&sim) else {
+        panic!("the boat never sold its wood: the fixture is wrong, not the guard");
+    };
+    let mut back = handed_to(&sim, &[boat, home], 7);
+    run(&mut back, 3_000);
+    assert_eq!(
+        carry(&back),
+        Some((Resource::Gold, gold)),
+        "no stockpile to put it in, so the gold stays aboard"
+    );
+    back.check()
+        .expect("the invariants hold, the ledger's included");
+}

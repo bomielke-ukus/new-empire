@@ -11,7 +11,7 @@
 //! cap is range-checked where the spec puts the check — at match setup.
 
 mod common;
-use common::{index_of, inland, nearest_kind, owned, pos_of, run};
+use common::{handed_to, index_of, inland, nearest_kind, owned, pos_of, run};
 use sim::kinds::{self, Resource, CARRY_CAPACITY};
 use sim::{Command, CommandKind, GatherPhase, Order, SimConfig, Simulation};
 
@@ -273,4 +273,72 @@ fn a_villager_costs_fifty_food() {
         "every unit costs one population except siege and elephants, neither of \
          which exists yet"
     );
+}
+
+/// A side with no player — only an edited save or scenario makes one —
+/// keeps its villagers' loads rather than crash: there is no stockpile to
+/// put them in. The whole side is handed over at once, as such a file
+/// would: hand over a villager alone and its old side's villagers beside
+/// it are enemies, so it flees into the Town Center instead of reaching
+/// the drop-off, and the test reaches nothing. Handed over on the way home
+/// with a full load, so the next thing it does is deposit.
+///
+/// REQ: GD-ECON-04
+#[test]
+fn a_gatherer_of_a_side_with_no_player_keeps_its_load_rather_than_crashing() {
+    let mut sim = inland(11);
+    let villager = owned(&sim, 0, kinds::VILLAGER)[0];
+    let tree = nearest_kind(&sim, kinds::TREE, pos_of(&sim, villager));
+    sim.issue(Command {
+        player: 0,
+        kind: CommandKind::Gather {
+            ids: vec![villager],
+            node: tree,
+        },
+    });
+    let homeward = |sim: &Simulation| {
+        matches!(
+            sim.world().order[index_of(sim, villager)],
+            Order::Gather {
+                phase: GatherPhase::ToDropoff { .. },
+                ..
+            }
+        )
+    };
+    for _ in 0..20 * 120 {
+        sim.step();
+        if homeward(&sim) {
+            break;
+        }
+    }
+    let load = sim.world().carry[index_of(&sim, villager)];
+    assert!(
+        homeward(&sim) && load.is_some(),
+        "the villager should be walking a load home, or this tests nothing"
+    );
+
+    let side: Vec<_> = sim
+        .world()
+        .slots()
+        .filter(|s| sim.world().owner[s.index()] == 0)
+        .map(|s| sim.world().id_at(s))
+        .collect();
+    let mut handed = handed_to(&sim, &side, 7);
+    run(&mut handed, 20 * 60);
+    assert!(
+        matches!(
+            handed.world().order[index_of(&handed, villager)],
+            Order::Idle | Order::Gather { .. }
+        ),
+        "the villager should still be at its work, not fleeing: {:?}",
+        handed.world().order[index_of(&handed, villager)]
+    );
+    assert_eq!(
+        handed.world().carry[index_of(&handed, villager)],
+        load,
+        "no stockpile to put it in, so the load stays carried"
+    );
+    handed
+        .check()
+        .expect("the invariants hold, the ledger's included");
 }
