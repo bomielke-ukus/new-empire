@@ -88,9 +88,23 @@ shields:
 | house | a one-room hut, wattle yard, goat | a palm-log-roofed box, reed shade, bread oven | a reed hut and a mud store, oven | a round house under a cone of thatch, millet rack, pig |
 | barracks | a stake palisade, a thatched shed | a mud-walled yard, reed shade, cowhide shields | a reed hall, a plain mud yard wall | a rammed-earth yard, thatched shed |
 | tower, dock, farm | log tower, log jetty with a dugout, wattle field | palm-trunk tower, log jetty with a papyrus boat | mud tower with a reed top, reed hall over a reed boat | log tower, jetty with a bamboo raft, millet field |
-| archery range | straw targets before an earth bank revetted with wattle, rag lane markers, a thatched lean-to over a bow rack | targets before an earth butt faced with plain mudbrick, a reed shade on palm posts over the bow rack, a reed mat shooting line | targets before a rounded mud bank, a reed shelter over the bow rack, a reed fence | targets before a rammed-earth bank capped with thatch, a thatched shed over the bow rack, a bamboo fence |
-| stable | a thatched daub byre, horses over wattle half-doors, a rough-rail paddock, a log trough | mudbrick stalls under palm logs, horses over reed half-doors, palm-rail paddock, mud trough | a mud-plastered byre, a little reed hay hall, palm rails, mud trough, the standard | a post-and-daub hall under a thatched hip, a hay shed, bamboo paddock, log trough |
-| market | a thatched store hut, stalls of rough posts under dyed cloths and a hide, goods on mats, a goat | a plain mudbrick store, cloth and hide stalls on palm posts, produce on reed mats, a donkey | a reed store hall, stalls on palm poles, a coracle of fish, a donkey | a round store house, stalls under thatch and dyed cloth, painted pots, a pig |
+| archery range | straw targets before a high earth bank with turf on top and a low wattle revetment, rag lane markers, a thatched lean-to over a bow rack | targets before an earth butt faced with plain mudbrick, a reed shade on palm posts over the bow rack, a reed mat shooting line | targets before a rounded mud bank, a reed shelter over the bow rack, a reed fence | targets before a rammed-earth bank capped with thatch, a thatched shed over the bow rack, a bamboo fence |
+| stable | a thatched daub byre, horses over wattle half-doors, a rough-rail paddock, a log trough | mudbrick stalls under palm logs, horses over reed half-doors, palm-rail paddock, mud trough | a mud-plastered byre with three stalls, a little reed hay hall, palm rails, mud trough, the standard | a post-and-daub hall under a thatched hip, a hay shed, bamboo paddock, log trough |
+| market | a thatched store hut, stalls of rough posts under dyed cloths and a hide, goods on mats, a goat | a plain mudbrick store, cloth and hide stalls on palm posts, produce on reed mats, a donkey | a reed store hall, stalls on palm poles, a coracle of fish (tipped up on a stone, its bowl and catch showing), a donkey | a round store house, stalls under thatch and dyed cloth, painted pots, a pig |
+
+The ranges' butts read as butts: in every early range the bank stands well
+over the targets (0.6 to 0.85 tall), and the targets are smaller (`r`
+0.17, the Egyptian `s` 0.7) and stand low (`early.target(stand=0.1)`: the
+rim a tenth above the ground, not 0.3), so the earth shows over and between
+them rather than a row of targets in front of a shed. In every early stable
+the paddock horse stands side-on at the paddock's left (`(-0.6, -0.44)`,
+facing `-3 pi / 4`), the trough and hay on the right: on screen it is left
+of the stall doors, which it used to hide (it stood in the middle of the
+front, in line with them). The Mesopotamian byre has three stalls, not
+four: four heads crowded at zoom 1.
+
+The late Asian market's shop is roofed in bark shingle (`asian.SHINGLE`),
+not the grey tile of the halls of state, so it no longer reads as one.
 
 The Tool Age kinds share their props through `early.py`: a straw target
 on a pole tripod with a ring of the owner's colour, an A-frame bow rack,
@@ -164,7 +178,11 @@ renders, from that one model, with no per-model work (`stages.py`):
 - **construction 0**: the model removed; the footprint pegged out with
   string at knee height, a levelled earth patch, a trench along the walls'
   line (the model's ground rectangle), a pile of squared blocks in the
-  wall's colour and a stack of timber.
+  wall's colour and a stack of timber; on a 3 x 3 or larger site, pegs
+  along the sides and three piles of blocks (six on a Wonder's) and more
+  timber; a farm's site its first furrows, fence stakes and seed sacks, a
+  dock's a row of piles driven along its back, logs and planks
+  (`stages_fix.py`, below).
 - **construction 1, 2**: the model cut by a horizontal plane at 35% and 70%
   of its height (of its mass: thin poles and flags do not count). The walls
   are left open-topped, never capped flat (a flat cap reads as a finished
@@ -225,6 +243,32 @@ with `check_set.py`. A set is skipped when its manifest's
 `// export-hash:` line matches the hash of: the entry, the source of the
 module that draws it and every `tools/look` module it imports, `lib.py`,
 `stages.py`, and `export.py`'s `EXPORT_VERSION`.
+
+## Inside the footprint
+
+Nothing of a building stands on the ground outside its footprint (half
+a tile each way for a 1 x 1, 1.0 for a 2 x 2, 1.5 for a 3 x 3, 2.5 for the
+Wonder): a prop past it pokes into the next tile and overlaps the building
+or units there. `export.py` checks it on every export (the idle model's
+vertices at most 0.1 above the ground, the largest |x| or |y|; "ground-level
+reach ... OUTSIDE" when over the half-width by more than 0.001); roofs,
+eaves, flags and cloth higher up may overhang a little, as they do.
+`tools/look/reach.py` prints every set's reach without rendering (about a
+minute for all 110; `--detail` names the meshes that reach furthest).
+
+All 110 building sets are inside: the last 35 that were not (1.002 to
+1.077 of the half-width; the Greek watch tower 1.15) had props pulled in,
+not the buildings shrunk: wheels of the engines in the siege workshops, the
+Egyptian stall horses' rumps through the back wall, the Egyptian
+government centre's sphinxes, sacks, hides and crates at the yard's edge,
+ladders and door steps of the watch towers (a ladder's foot now stands on
+the footing), the gate piers of the Egyptian town centres, the bitumen dado
+of `mesopotamian.mud_block` (a hair, 0.005, proud of the corner buttresses,
+not 0.0125), the Greek early barracks' shed walls (they were set outward
+by a sign slip), the Greek gate's plinth. The largest now are the gates
+and walls, at exactly the tile's edge where they join their neighbours,
+then the Asian town centre and barracks (0.999), the Mesopotamian Wonder
+(0.998).
 
 ## Walls and gates
 
@@ -438,6 +482,28 @@ material), so the cut sliced it and the 70% frame showed each slab's dark
 underside. Every early thatch roof (a mesh named `roof` in a `thatch`
 material) now goes whole under the same rule as other roofs: above 25% of
 the height or crossing the cut.
+
+`stages_fix.py` also (imported through `greek.py`, so every building set's
+hash covers it, no unit's):
+
+- **Palette hints.** The stages' colours are read off the idle render, and
+  a model whose walls are mostly in shade gave them the shade: the Greek
+  early hut's lime-washed daub under its deep thatch came out olive-grey
+  blocks and rubble, the mud stables dark brown. A builder may name its
+  colours on its root, `stages_fix.hint(root, wall, roof)` (sRGB base
+  colours, custom properties `stage_wall` and `stage_roof`), and they win
+  over the measured ones: the Greek early house, town centre, barracks,
+  storehouse, stable and market (`WALL`, `THATCH`), the four early stables'
+  and the Mesopotamian markets' and late stable's mud or daub.
+- **The site sized to the footprint.** Construction 0 was one pile of
+  blocks and one of timber whatever the size, so a town centre's or a
+  Wonder's site was a big empty plot, and a flat set's (farm, dock) a bare
+  patch of earth. Now a 3 x 3 or larger site gets pegs every 0.7 along its
+  string and three piles of ten blocks (six, larger, on a Wonder's; one pile
+  of more than ten stacked into a tower) and more timber; a farm's site its
+  first four furrows hoed along the back, a stack of fence stakes and three
+  seed sacks; a dock's a row of piles driven along its back, a stack of
+  logs and one of planks.
 
 ## Memory
 

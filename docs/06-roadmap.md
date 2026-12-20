@@ -253,7 +253,9 @@ measurement and the six players. The sprite art is being modelled by code
 the simulation has is rendered, villagers at their tasks and with their
 loads, and the ground carries a rendered grain (`docs/07` D28); the
 buildings, the villager and the infantry have a look for each age
-(`docs/07` D29).
+(`docs/07` D29). **Since 2026-12-06 the art is the new look** (the section
+after M9, `docs/07` D38); the "Real sprite art" bullet below is met by it,
+and the sound is still all placeholder.
 
 - Full audio: acknowledgments, work loops, positional world SFX, ambience,
   age fanfares, music stems, combat ducking
@@ -311,7 +313,25 @@ records and `docs/02` §13 what each campaign holds.
 
 ---
 
+## The new look (between M9 and M10; not a numbered milestone)
+
+*Landed 2026-12-06 (PR #28).* The owner dropped the aim of looking like
+the original and asked for a sunlit painted diorama (`docs/07` D38). Six
+phases, each with its spec under `docs/look/`: full-colour sprite sets in
+the renderer, the ground, the buildings of four architectures with two
+tiers, the units on a shared rig, the atmosphere, and the UI skin; then
+per-match loading to hold the texture memory down. It is on by default, with
+the old art behind a NEW ART setting (D39); the simulation did not change.
+The record, what was verified and the limits are in `docs/10`. It is not
+renumbered into M7 or M8: it replaces how M7's art item is met, and no
+milestone's acceptance changed.
+
+---
+
 ## M10 — Multiplayer
+
+**Status: paused 2026-12-06** on the owner's word (`docs/07` D42), not
+cancelled; the architecture it needs (D3) stays. Nothing below is being built.
 
 Moved out of M9 (`docs/07` D35): the owner plays against the computer first.
 

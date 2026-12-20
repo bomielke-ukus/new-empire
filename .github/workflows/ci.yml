@@ -30,6 +30,10 @@ jobs:
         run: scripts/check-sim-purity.sh
       - name: art conformance (palette, placeholders, atlas gate)
         run: scripts/check-art.sh
+      - name: Python for the sound gate's measurements
+        run: python3 -m pip install -q numpy scipy soundfile
+      - name: sound conformance (manifest, decoding, headroom, loudness)
+        run: scripts/check-sound.sh
       - name: generated files match their generators
         run: scripts/check-generated.sh
       - name: every landed requirement has a test

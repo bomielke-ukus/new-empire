@@ -39,6 +39,7 @@ from mathutils import Vector
 import lib
 from lib import BLUE, RED, blob, box, cyl, empty, mat, mesh, sphere
 import greek
+import stages_fix
 from greek import (arc_rod, banner, basket, bow, cloth, courses, crate, face, fence, flag,
                    gold, horse_head, lathe, noisy, quiver, rod, sack, sack_pile, shield, target,
                    tint)
@@ -169,8 +170,8 @@ def mud_block(parent, x0, x1, y0, y1, h, z=0.0, c=MUD, ribs=True, pitch=0.3, rib
             cw = co * 2
             g.box((cw, cw, h - 0.02), (ax, ay, z + (h - 0.02) / 2))
         g.emit(wall_m or brick(tint(c, 1.04)), parent, "ribs")
-    if dado:
-        box((sx + 2 * co + 0.025, sy + 2 * co + 0.025, dado), (cx, cy, z + dado / 2),
+    if dado:     # a hair proud of the corner buttresses (more stood outside a block flush with its plot)
+        box((sx + 2 * co + 0.01, sy + 2 * co + 0.01, dado), (cx, cy, z + dado / 2),
             noisy(BITUMEN, 0.25, 6.0, 0.6), parent=parent, name="dado")
     if band:
         zb = z + h * band
@@ -268,9 +269,10 @@ def slab(parent, prof, b0, b1, m, name="slab"):
 
 
 def arch_door(loc, rz=0.0, parent=None, w=0.4, h=0.85, frame=LAPIS, inner=GLAZE_Y, door=(0.56, 0.36, 0.2),
-              studs=True, open_=False):
+              studs=True, open_=False, step=0.1):
     """An arched doorway on a wall plane: a glazed frame, a yellow ring,
-    cedar doors with bronze studs (or a dark opening). loc: its bottom centre."""
+    cedar doors with bronze studs (or a dark opening), a threshold `step`
+    deep. loc: its bottom centre."""
     e = face(loc, rz, parent)
     slab(e, tomb(w + 0.17, h + 0.09), -0.002, 0.03, glaze(frame), "door_frame")
     slab(e, tomb(w + 0.07, h + 0.035), 0.0, 0.038, mat(inner, rough=0.35), "door_ring")
@@ -285,7 +287,7 @@ def arch_door(loc, rz=0.0, parent=None, w=0.4, h=0.85, frame=LAPIS, inner=GLAZE_
             for k in (-2, -1, 1, 2):
                 g.box((0.02, 0.012, 0.02), (k * w * 0.19, -0.05, h * zf))
         g.emit(greek.bronze(), e, "studs")
-    box((w + 0.2, 0.1, 0.04), (0, -0.05, 0.02), plaster(MUD_LT), parent=e)
+    box((w + 0.2, step, 0.04), (0, -step / 2, 0.02), plaster(MUD_LT), parent=e)
     return e
 
 
@@ -748,7 +750,7 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     zt = mud_block(r, -0.31, 0.31, -0.31, 0.31, 0.72, z1, pitch=0.21, band=0.72, band_h=0.08, mh=0.13,
                    c=tint(MUD, 1.02), dado=0.0)
     box((0.8, 0.8, 0.06), (0, 0, z1 + 0.0), glaze(), parent=r)
-    arch_door((0, -0.36 - 0.05, z), 0, r, 0.26, 0.62)
+    arch_door((0, -0.36 - 0.05, z), 0, r, 0.26, 0.62, step=0.06)
     slit((0, -0.31 - 0.065, z1 + 0.2), 0, r)
     slit((0.31 + 0.065, 0, z1 + 0.2), pi / 2, r)
     slit((0.401, 0.0, z + 0.55), pi / 2, r)
@@ -757,12 +759,13 @@ def watch_tower(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     reed_roof(r, -0.24, 0.24, -0.24, 0.24, zt + 0.5, posts=True, z_post=zt, valance=player, beams=True)
     flag((0.08, 0.08, zt + 0.52), 0.6, player, r, w=0.4, fh=0.22, pennant=True, flags=flags)
     greek.brazier((-0.1, 0.05, zt), r, 0.6)
-    # ladder up the +X face
+    # ladder up the +X face, its foot inside the tile
     for t in (-0.09, 0.09):
-        rod((0.5, 0.12 + t, z), (0.42, 0.12 + t, z1), 0.014, PALMWOOD, r)
+        rod((0.455, 0.12 + t, z), (0.41, 0.12 + t, z1), 0.014, PALMWOOD, r)
     for i in range(8):
         f = (i + 0.6) / 8.5
-        rod((0.5 - 0.08 * f, 0.03, z + f * (z1 - z)), (0.5 - 0.08 * f, 0.21, z + f * (z1 - z)), 0.01, PALMWOOD, r)
+        rod((0.455 - 0.045 * f, 0.03, z + f * (z1 - z)), (0.455 - 0.045 * f, 0.21, z + f * (z1 - z)), 0.01, PALMWOOD,
+            r)
     jar(r, -0.3, -0.42, z, 0.2)
     return r
 
@@ -891,7 +894,7 @@ def barracks(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None, flags=True):
     for pts in ([(-0.22, -0.94), (-0.94, -0.94), (-0.94, 0.2)], [(0.22, -0.94), (0.94, -0.94), (0.94, 0.48)]):
         yard_wall(r, pts, h=0.26, m=wm)
     for x in (-0.22, 0.22):
-        gate_pier(r, x, -0.94, h=0.42, m=wm)
+        gate_pier(r, x, -0.93, h=0.42, m=wm)
     # the drill: spear rack, dummy, target, standard
     rod((-0.35, 0.36, z + 0.55), (0.45, 0.36, z + 0.55), 0.016, PALMWOOD_DK, r)
     for i in range(6):
@@ -1103,6 +1106,8 @@ def market(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     doors under a reed portico, striped stalls of dates, glazed pots and
     cloth, a loaded donkey, a balance, jars and baskets."""
     r = empty("market", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD, REED)
     box((1.92, 1.92, 0.035), (0, 0, 0.015), brick(MUD_LT, 4.0), parent=r, bevel=0.01)
     z = 0.035
     zt = mud_block(r, -0.94, 0.94, 0.6, 0.94, 0.98, z, ribs=False, band=0.84, band_h=0.06, rosettes=False,
@@ -1194,6 +1199,8 @@ def stable(loc=(0, 0, 0), rot_z=0.0, player=BLUE, parent=None):
     doors under arched openings, a reed lean-to of hay, a palm-rail paddock
     with a horse in a saddle cloth, a trough."""
     r = empty("stable", loc, rot_z, parent)
+    # the stages' blocks and rubble in its mud, not the shade of its stalls (stages_fix.hint)
+    stages_fix.hint(r, MUD, REED)
     box((1.92, 1.92, 0.03), (0, 0, 0.015), noisy("earth", 0.12, 3.0, 1.0), parent=r, bevel=0.01)
     z = 0.03
     x0, x1, y0, y1, h = -0.94, 0.56, 0.32, 0.94, 1.0

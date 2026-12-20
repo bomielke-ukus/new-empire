@@ -1,18 +1,18 @@
 //! The device: what the mixer decides, sounded through `kira`; or recorded,
 //! in a test; or dropped, when there is no device to be had. Recordings
-//! under `assets/sounds/<cue>/*.wav` replace the placeholder clips of the
-//! cues they are named for, the way rendered sprite sets replace the
-//! placeholder art (`docs/07` Q7).
+//! listed in `assets/sounds/sounds.ron` replace the placeholder clips of
+//! the cues they are named for, the way rendered sprite sets replace the
+//! placeholder art (`docs/07` Q7, `docs/sound/recordings.md`).
 
 use audio::{Bus, Clip, Cue, Fade, Layer, Library, Play};
+use kira::effect::compressor::CompressorBuilder;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings};
-use kira::track::{TrackBuilder, TrackHandle};
+use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, PlaybackRate,
     Tween,
 };
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// What a test's speaker remembers.
@@ -97,8 +97,20 @@ pub struct Device {
 impl Device {
     /// Opens the default output and prepares every clip in the library.
     pub fn open(library: &Library) -> Result<Device, String> {
-        let mut manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
-            .map_err(|e| format!("{e:?}"))?;
+        // A safety on the sum of everything: a fast, hard compressor just
+        // under full scale. The sounds are made with headroom for a busy
+        // battle (`audio::recordings`, "a busy battle does not clip"); this
+        // only catches what a pile-up beyond that would clip.
+        let safety = CompressorBuilder::new()
+            .threshold(-1.5)
+            .ratio(12.0)
+            .attack_duration(Duration::from_millis(1))
+            .release_duration(Duration::from_millis(120));
+        let mut manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings {
+            main_track_builder: MainTrackBuilder::new().with_effect(safety),
+            ..AudioManagerSettings::default()
+        })
+        .map_err(|e| format!("{e:?}"))?;
         let mut tracks = Vec::new();
         for _ in Bus::ALL {
             let track = manager
@@ -177,78 +189,25 @@ fn decibels(gain: f32) -> Decibels {
     }
 }
 
-/// A clip as the device plays it: the mono samples on both channels.
+/// A clip as the device plays it: a mono clip's samples on both channels.
 fn data(clip: &Clip) -> StaticSoundData {
     StaticSoundData {
         sample_rate: clip.rate,
-        frames: clip.samples.iter().map(|s| Frame::new(*s, *s)).collect(),
+        frames: clip.frames().map(|(l, r)| Frame::new(l, r)).collect(),
         settings: StaticSoundSettings::default(),
         slice: None,
     }
 }
 
-/// Loads the recordings under `dir/<cue>/*.wav` over the placeholders of
-/// the cues they are named for, in file-name order as the variations. The
-/// names of the cues replaced; a folder that is not a cue is reported.
+/// Loads the recordings under `dir` (`assets/sounds`, its manifest
+/// `sounds.ron`) over the placeholders of the cues they are named for,
+/// decoded now, not on the audio thread (`audio::recordings`). The names of
+/// the cues and layers replaced; what was wrong is reported, and leaves
+/// its cue on the placeholder.
 pub fn recordings(dir: &Path, library: &mut Library) -> Vec<String> {
-    let mut replaced = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return replaced;
-    };
-    let mut folders: Vec<_> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    folders.sort();
-    for folder in folders {
-        let name = folder
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_string();
-        let (cue, layer) = (Cue::from_name(&name), Layer::from_name(&name));
-        if cue.is_none() && layer.is_none() {
-            eprintln!(
-                "warning: {}: not the name of a cue or a layer",
-                folder.display()
-            );
-            continue;
-        }
-        let mut files: Vec<_> = std::fs::read_dir(&folder)
-            .map(|d| {
-                d.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x == "wav"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        files.sort();
-        let mut clips = Vec::new();
-        for file in files {
-            match StaticSoundData::from_file(&file) {
-                Ok(d) => clips.push(Clip {
-                    rate: d.sample_rate,
-                    samples: Arc::from(
-                        d.frames
-                            .iter()
-                            .map(|f| (f.left + f.right) * 0.5)
-                            .collect::<Vec<_>>(),
-                    ),
-                }),
-                Err(e) => eprintln!("warning: {}: {e:?}", file.display()),
-            }
-        }
-        if clips.is_empty() {
-            continue;
-        }
-        // A layer is one loop: the first file.
-        match (cue, layer) {
-            (Some(cue), _) => library.insert(cue, clips),
-            (None, Some(layer)) => library.insert_layer(layer, clips.swap_remove(0)),
-            (None, None) => unreachable!("checked above"),
-        }
-        replaced.push(name);
+    let report = audio::recordings::load(dir, library);
+    for p in &report.problems {
+        eprintln!("warning: {}: {p}", dir.display());
     }
-    replaced
+    report.replaced
 }

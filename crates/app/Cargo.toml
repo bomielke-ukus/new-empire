@@ -21,10 +21,9 @@ render = { path = "../render" }
 winit = "0.30"
 wgpu = "23"
 pollster = "0.4"
-# The device: mixing with a track per bus. `wav` reads the recordings that
-# replace the placeholder sounds; no other decoder until there is something
-# for it to decode.
-kira = { version = "0.12.4", default-features = false, features = ["cpal", "wav"] }
+# The device: mixing with a track per bus. No decoder: the recordings are
+# decoded by the audio crate (`audio::recordings`), once, at load.
+kira = { version = "0.12.4", default-features = false, features = ["cpal"] }
 
 # macOS 26 changed the Objective-C type encoding of `countByEnumeratingWithState:`
 # from unsigned to signed. winit enumerates NSScreen through it at launch, and

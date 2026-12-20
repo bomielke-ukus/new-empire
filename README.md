@@ -4,7 +4,9 @@ A real-time strategy game about taking a civilization from hand-axes to iron in
 about half an hour — built to recapture what made *Age of Empires* (1997)
 engaging, without its 1997 frustrations.
 
-**Status: M6 (the game shell) in progress — the game opens on a title
+**Status: M0 to M6 landed, M7 (the feel pass) in progress, M8 and M9 built,
+the new look merged; multiplayer (M10) is paused (`docs/10` has the detail).
+The game opens on a title
 screen; a skirmish is set up against one to seven computer opponents at
 four difficulties, played to a results screen, saved and loaded. The
 opponents scout, build, hunt, repair, advance and attack, seeing only what they have
@@ -26,10 +28,11 @@ Read in order:
 | [03 — UX and feel spec](docs/03-ux-and-feel-spec.md) | Screen layout, selection, commands, camera, feedback, audio design, onboarding |
 | [04 — Technical architecture](docs/04-technical-architecture.md) | Rust workspace, deterministic simulation, tick model, entity store, pathfinding, rendering, testing |
 | [05 — Art and audio spec](docs/05-art-and-audio-spec.md) | Isometric projection, sprite and animation standards, palette, terrain, UI art, audio inventory |
-| [06 — Roadmap](docs/06-roadmap.md) | M0–M9 milestones with demonstrable acceptance criteria |
+| [06 — Roadmap](docs/06-roadmap.md) | M0–M10 milestones with demonstrable acceptance criteria |
 | [07 — Decisions and open questions](docs/07-decisions-and-open-questions.md) | Decision log with reasoning, and what still needs answering |
 | [08 — Art production](docs/08-art-production.md) | Where the art comes from: the inventory cost, the options researched, the legal position, the render-to-sprite pipeline |
 | [09 — Test plan](docs/09-test-plan.md) | How we find out whether it is any good before a player does: what each layer catches, what is tested today, and what is still owed |
+| [look/ — The new look](docs/look/colour-sets.md) | The specs written for the graphics revamp: colour sprite sets, the ground, buildings, units, atmosphere and the UI skin |
 | [10 — Status and next steps](docs/10-status-and-next-steps.md) | Where the project is, what each milestone established, what M4 builds first, the debt owed, and the decisions waiting |
 
 ## Building and running
@@ -142,9 +145,13 @@ on the panels to another key; the buttons then show the new key. The
 game honours the display's scale factor, so 1× is the same apparent size
 on a Retina screen as on any other.
 
-Rendered sprite sets under `assets/sprites` replace the procedural placeholders
-for their kinds at startup (today: the greybox villager). `cargo run -p atlas
--- repalette` refreshes their palette chunks after a palette colour changes.
+The game draws the new look by default: full-colour sprite sets under
+`assets/look`, built by `tools/look` (`docs/look/`). SETTINGS has a NEW ART
+row (from the next start) and an ATMOSPHERE row; with NEW ART off the old
+indexed sets under `assets/sprites` are drawn as before (`cargo run -p atlas
+-- repalette` refreshes their palette chunks after a palette colour changes).
+`cargo run -p mapview -- --look 1 [--civ NAME] [--age AGE] [--time SECONDS]
+[--atmo 0|1] --out frame.png` draws the new look headless.
 
 The game is heard from the first click: units answer an order and a
 selection, the woodline and the fight sound where they are and only where
@@ -201,13 +208,15 @@ Workspace layout:
 | `tools/simrunner` | Headless runner for determinism checks, replay verification and benchmarks |
 | `tools/mapview` | Renders generated maps to PNG through the software rasteriser |
 | `tools/atlas` | Art gate: bakes the palette, validates sprite sets, generates placeholders, quantises and composes renders |
-| `tools/render` | Blender scripts for the frozen camera and light rig, and the render driver |
+| `tools/render` | Blender scripts for the frozen camera and light rig, and the render driver for the older indexed art |
+| `tools/look` | The new look's models and exporter: Blender as a module, full-colour sets into `assets/look` (`docs/look/`) |
 | `tools/gen` | Generators for committed tables (trig) |
 | `scripts` | CI checks, and the Mac bundle |
 | `packaging/macos` | The `Info.plist` template `scripts/bundle-mac.sh` fills in, and the player's `READ ME FIRST.txt` |
 | `assets/palette` | The 256-colour indexed palette, with the reserved player-colour ramp |
 | `assets/render` | The frozen render rig every sprite is rendered through |
-| `assets/sprites` | Rendered art (needs Blender, so committed rather than regenerated) |
+| `assets/sprites` | The older indexed art (needs Blender, so committed rather than regenerated); drawn with NEW ART off |
+| `assets/look` | The new look's colour sprite sets, ground textures and effects (`docs/look/`) |
 
 ## Design pillars
 
@@ -228,9 +237,11 @@ Workspace layout:
   commands scheduled two ticks ahead — the architecture from *"1500 Archers on a
   28.8"*, which is what let the original run 1,500 units over a modem.
 - **2D isometric sprites**, 64×32 tiles, 8 facings authored as 5 and mirrored,
-  palette-indexed with a reserved player-colour ramp — Genie engine technique,
-  our own art. Modelled and rendered rather than drawn, which is how the
-  original's sprites were made too (`docs/08`).
+  with a player-colour mask — Genie engine technique, our own art. Since
+  2026-12 the look is a sunlit painted diorama in full colour, rendered from
+  code-built 3D models (`docs/look/`, `docs/07` D38); the older indexed art
+  is kept behind a setting. Modelled and rendered rather than drawn, which is
+  how the original's sprites were made too (`docs/08`).
 
 ## First playable target (M7)
 

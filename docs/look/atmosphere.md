@@ -55,24 +55,47 @@ ground as before: 0 never seen, 0.5 seen once, 1 in sight.
   colour itself. Buildings and nodes drawn from memory (sprite light 128)
   get the same tone.
 - **Sprites in the haze**: a world sprite fades into the haze as the
-  ground behind it does, so a tree or a building on the last tiles
-  explored no longer stands out of the haze with a hard edge. Worked once
-  a sprite on the CPU (`atmosphere::sprite_fog`, handed to the GPU in its
-  instance data, so the sprite shader still reads no texture): how far the
-  ground rises out of the haze (`atmosphere::known`, the feather and ramp
-  above) at its foot, and at the ground points under its box's four
-  corners, interpolated across it; and the haze's colour at its foot. A
-  pixel shows no more of itself than the ground at the foot does (all of
-  the sprite stands in that haze), and over ground never seen behind it,
-  all of that haze at the sprite's foot and 60% of it from 48 px up
-  (`SPRITE_VEIL_SOFT`, `SPRITE_VEIL_RISE`); never less than 30% of itself
-  (`SPRITE_VEIL_MIN`): what stands on known ground is never lost. This
-  only ever hides: a tall sprite on a known tile over unknown ground shows
-  as it always has, softened (tested:
-  `raster::tests::the_atmospheres_fog_leaks_nothing_of_ground_never_seen`
-  draws sprites on known tiles over random fog: over ground never seen,
-  nothing of that ground shows and the sprites are nearer the haze than
-  drawn without it).
+  ground under each of its pixels does, so a tree or a building on the
+  last tiles explored has no hard edge and a forest's edge fades as one,
+  not tree by tree. How far the ground at a point rises out of the haze
+  is `atmosphere::known` (the feather and ramp above), read per pixel at
+  the pixel's own spot on the ground plane (`atmosphere::ground_known`:
+  the fog's bilinear light and the feather noise, as the ground reads
+  them), so the sprite and the ground behind it are hazed in step. The
+  rasteriser does it per pixel; the sprite shader does the same sums
+  (it reads the fog's light texture and the ground's noise, bound as
+  groups 2 and 3 of the sprite pipeline). Worked once a sprite on the CPU
+  (`atmosphere::sprite_fog`, one word of its instance data): whether the
+  fog touches it at all (not, and it is drawn as before, byte for byte,
+  if the light at every corner its ground covers is clear of the
+  feather), how far the ground where it **stands** rises out of the haze
+  (its foot; for an effect on a building, the building's foot,
+  `SpriteInstance::stand`), and the haze's colour at its foot. A pixel
+  shows (`SpriteFog::veil`) no more than the ground under it, and no more
+  than its foot's haze lets it, thinning to no limit 96 px above its foot
+  (`SPRITE_RISE`), so a tree standing in the feather is hazed at the base
+  and clear by the canopy where the ground behind it is clear; but, over
+  ground never seen, a sprite that stands in the clear shows up to 45% of
+  itself (`SPRITE_STAND`, a tall thing in front of the haze, softened),
+  and never less than 30% of itself (`SPRITE_VEIL_MIN`): what stands on
+  known ground is never lost. Because the limit that varies from sprite to
+  sprite is only the foot's, over the band between those two, neighbours
+  agree to within 0.15 where the old flat per-foot number stepped by up to
+  0.7 (tested: `atmosphere::tests::neighbouring_sprites_fade_alike`). It
+  only ever hides: nothing is shown over ground never seen beyond that
+  band (`raster::tests::the_atmospheres_fog_leaks_nothing_of_ground_never_seen`
+  checks sprites on known tiles over random fog, pixel by pixel: over
+  ground never seen the sprite shows no more than 45% against the haze).
+  - **Shadows** (translucent, near-black pixels: the palette's shadow and
+    the colour sets' baked ones, `atmosphere::is_shadow`) are not hazed
+    toward the haze's colour; their alpha is multiplied by how far the
+    ground under them rises out of the haze (`atmosphere::shadow_alpha`),
+    so a hazed sprite's shadow fades as the ground does and is gone over
+    the haze, not left as a dark patch.
+  - **Smoke, flags and fire** on a building take its building's foot as
+    where they stand, so the effect is hazed as the building is, not by
+    the ground under its own box (high above the foot, often over the
+    haze while the building is in sight).
 
 ## The map's edge
 
@@ -183,8 +206,10 @@ GPU: one more full-window triangle (the backdrop: 2 noise samples a pixel
 inside the map, the relief's 8 loads and the full ground shader only past
 the edge); on ground in sight, 2 more noise samples (the clouds), 2 + 2
 more (feather, haze) only near the fog's edge, 3 more on deep water
-(glints); sprites, no texture samples, a few dozen ALU operations for the
-tone, the haze and the grade. Trimmed: the land's tint (2 noise samples)
+(glints); sprites, a few dozen ALU operations for the tone, the haze and
+the grade, and, only for a sprite the fog touches, 4 loads of the fog's
+light and 2 noise samples a pixel (the sprites are otherwise texture-free
+beyond their art). Trimmed: the land's tint (2 noise samples)
 is read only where there is land in the blend, and the foam's smoothed
 water reads the 3 x 3 tiles its four points share once (9 loads, not 16).
 Turn the setting off on a slow machine.

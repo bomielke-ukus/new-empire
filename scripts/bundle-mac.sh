@@ -49,7 +49,9 @@ if [ -d assets/campaigns ]; then
 fi
 # The icon (tools/render/icon.py renders it), named in Info.plist.
 cp packaging/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-# Recordings, once there are any; the placeholders are in the binary.
+# The recordings (audio::recordings: the manifest and the files it names),
+# found beside the sprites; a cue without one plays its placeholder, which
+# is in the binary.
 if [ -d assets/sounds ]; then
   cp -R assets/sounds "$app/Contents/Resources/assets/sounds"
 fi
@@ -67,6 +69,11 @@ test -f "$app/Contents/Resources/assets/look/terrain/grass.png"
 test -f "$app/Contents/Resources/assets/ui/OFL.txt"
 if [ -d assets/campaigns ]; then
   test -n "$(ls "$app/Contents/Resources/assets/campaigns/"*/campaign.ron)"
+fi
+if [ -d assets/sounds ]; then
+  test -f "$app/Contents/Resources/assets/sounds/sounds.ron"
+  test -f "$app/Contents/Resources/assets/sounds/click/click_0.ogg"
+  test -f "$app/Contents/Resources/assets/sounds/stem-title/stem-title_0.ogg"
 fi
 test -f "$app/Contents/Resources/AppIcon.icns"
 

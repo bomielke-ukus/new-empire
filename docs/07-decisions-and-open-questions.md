@@ -42,6 +42,9 @@ We cannot ship Microsoft's assets. We author our own to the constraints in
 mirrored, indexed palette with reserved player-colour ramp. Placeholder shapes
 render from M1 so gameplay is never blocked on art.
 
+*(D38 drops this decision's aim of the original's pixel look; the sprite
+spec's projection, facings and classes stand.)*
+
 ### D5 — One drop-off building instead of Granary + Storage Pit
 The original's split was bookkeeping, not depth. The Storehouse accepts
 everything. Placement distance remains the real economic skill.
@@ -581,6 +584,75 @@ with a lit top edge and a black outline, and needs no change to the art.
 - **Not on the minimap**, where a unit is a dot a pixel or two wide.
 - The high-contrast palette, the third option, stays open if a
   colour-blind player finds the symbols not enough.
+
+### D38 — The look is a sunlit painted diorama, not the original's
+**Date:** 2026-11 · **Decided by:** the owner
+
+Until now the art aimed to look like the late-90s isometric RTS that
+inspired the game: indexed pixel sprites in a 256-colour palette (D4, D16,
+D19). The owner's direction for the revamp drops that aim. The game is to
+look like a sunlit painted diorama instead: full colour, soft edges and
+shadows, a textured ground, haze for the fog, and a parchment UI. It is
+made as before in kind, by code (D16, D28): 3D models built by
+`tools/look` in Blender as a module and rendered to full-colour sprites
+(`docs/look/colour-sets.md`), not drawn and not prompted. The projection,
+the five authored facings, the animation timings and the simulation do not
+change. The specs are `docs/look/*.md`, and `docs/05` and `docs/08` say
+which of their rules the new look supersedes. Built in PR #28
+(2026-12-06, `docs/10`).
+
+### D39 — The new art is on by default; the old art stays behind a setting
+**Date:** 2026-11-30 · **Decided by:** the revamp (PR #28), the owner playing it in playtest builds 10 to 12
+
+The new art (`Settings::new_art`) is on by default, and the settings
+screen's NEW ART row turns it off from the next start. With it off,
+`assets/look` is not read and the game draws the old indexed art exactly as
+before: every golden image recorded before the revamp still matches. The old
+art stays in the repo and is the lighter on texture memory (128 MiB of
+sprite textures against about 180 to 200 MiB for a two-civilisation match).
+A second row, ATMOSPHERE (on by default, shown only with the new art), turns off the haze,
+cloud shadows and grade for a slow machine (`docs/look/atmosphere.md`).
+
+### D40 — One look per unit kind, and two building tiers
+**Date:** 2026-11 · **Decided by:** the revamp (PR #28), on the memory budget
+
+`docs/05` §2.5 asks for a look per age, and the old art has one for the
+buildings, the villager and the infantry (D29). In the new look a unit has
+**one look in every age**, which saves about 50 MiB of the 230 projected
+for the units (`docs/look/units.md`, "Memory"); a kind may still get an age
+set later and it wins from that age on. A building has **two tiers**:
+**early** (Stone and Tool Ages, humble materials: thatch, wattle, mudbrick,
+logs and hides, 38 sets) and **late** (Bronze and Iron Ages, the grand
+look), switched for every building of a side when it ages up. That is one
+more set per kind, not three, and the late sets keep their names and hashes
+(`docs/look/buildings.md`, "Early looks"). The Palisade and the kinds
+that have no early look (the Temple, the Egyptian and Mesopotamian farms)
+keep one. A match holds only the tiers its ages need.
+
+### D41 — Units are authored at half the buildings' resolution
+**Date:** 2026-11 · **Decided by:** the revamp (PR #28), on the memory budget
+
+A tile is 128 x 64 authored pixels, and buildings are authored at that
+(`scale: 2`). Units are authored at `scale: 1`, 64 x 32 to the tile, one
+authored pixel to one screen pixel at zoom 1, and drawn pixel-doubled at zoom
+2 and 3. About 26 mobile kinds at `scale: 2` projected to about 700 MiB; at 1
+they are about 180 to 230 MiB (about 96 MiB for the units in a Greeks-against-
+Egyptians match), against the 150 MiB wanted (`docs/look/units.md`,
+"Memory"). The cost is that units are softer when zoomed in. BC7 texture
+compression, which is a quarter of RGBA8's size, was
+evaluated and not built (`docs/look/buildings.md`, "Memory").
+
+### D42 — Multiplayer (M10) is paused
+**Date:** 2026-12-06 · **Decided by:** the owner
+
+The owner, 2026-12-06: "Let's pause the multiplayer. I'm not sure I will
+want that." M10 (`docs/06`) is **paused, not cancelled**: nothing is
+built for it now, and it is no longer the step after M9. The architecture
+that supports it stays as it is (D3: deterministic lockstep, command turns
+scheduled two ticks ahead, per-tick state hashes; `docs/04`), because it
+also gives replays, saves and the determinism checks. Reopening M10 is a
+decision for the owner, and needs a transport, a lobby, adaptive turn length
+and desync detection, as `docs/06` M10 lists.
 
 ## Open questions
 

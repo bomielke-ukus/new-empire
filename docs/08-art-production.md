@@ -1,5 +1,22 @@
 # Art Production
 
+> **The new look (2026-12-06, `docs/07` D38).** The art is now made by
+> `tools/look` from code-driven 3D models, in Blender as a module, and
+> exported as full-colour sprites; `docs/look/` governs it. This document
+> still holds for the reasons the art is modelled and rendered (§§1–5, D16),
+> which the new look follows. It describes the older pipeline, whose output
+> is still in `assets/sprites` and is drawn with NEW ART off (D39), in §§6–10:
+> the 256-colour palette and its indexed quantiser (§6, §7), the frozen
+> rig (§7) and what exists (§§8–10). Not in the new look: indexed sprites,
+> the three-sun rig and the 5-azimuth `render_sheet.py` path. Still in the
+> new look: the one orthographic camera 30° above the horizon, looking from
+> the (+X, −Y) corner, the 2:1 tile, subjects turned rather than the
+> camera orbited, the five authored facings, `scale` 2 for buildings, and
+> the player colour as a mask on the owner's ramp. What replaces the rest:
+> `tools/look/lib.py` (a warm sun from the viewer's left and a blue sky,
+> Cycles, `Standard` view transform), `export.py`, `export_all.py` and
+> `check_set.py` for the checks that `atlas validate` makes on the old sets.
+
 Where the art comes from, what it costs, and why the pipeline is shaped the way
 it is. This answers Q6 in `docs/07`, which was blocking M3.
 
@@ -203,6 +220,10 @@ a request for someone's assets.
 
 ## 6. The palette
 
+*The indexed palette is the old art's. The new look keeps only the eight
+player ramps, indices 240–247 (`docs/look/colour-sets.md`, "Player
+colour"); `atlas` and `scripts/check-art.sh` still bake and check them.*
+
 `assets/palette/ancient.ron` is the source of truth, and `atlas` expands it into
 the 256 entries the renderer uploads. Ramps are authored as two endpoints plus a
 hue rotation rather than as 216 hand-picked values, because endpoints are what
@@ -258,6 +279,11 @@ already in place:
 ---
 
 ## 7. The pipeline
+
+*The old art's pipeline: the frozen three-light rig, the 5-azimuth render and
+the quantiser to indices. The new look's is in the note at the top and in
+`docs/look/units.md`, "How a unit is made", and `buildings.md`, "How the kit
+makes them".*
 
 ```
    concept  ──▶  model + rig  ──▶  render  ──▶  atlas quantize  ──▶  atlas validate  ──▶  game
@@ -382,6 +408,12 @@ copy could only go stale; CI regenerates it and validates the result, which also
 proves a fresh clone can produce what the game loads.
 
 ## 9. What comes next
+
+*Written before the new look. Step 3's code-built models became the old art;
+the new look (`tools/look`, D38) replaced them as the drawn art on
+2026-12-06. Steps 1 and 2 are done as written. Step 4, the commissioned
+icons and panel set, is not what the new UI uses: its pictures are baked
+from the world's art (`docs/look/ui.md`).*
 
 1. ~~**Freeze the camera and light rig.**~~ **Done** — `assets/render/rig.json`,
    with the Blender scripts in `tools/render/` and the verification in

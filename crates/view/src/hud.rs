@@ -572,6 +572,7 @@ impl<'a> Painter<'a> {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         });
     }
 
@@ -609,6 +610,7 @@ impl<'a> Painter<'a> {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         });
     }
 

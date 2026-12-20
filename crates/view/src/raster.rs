@@ -552,6 +552,12 @@ pub struct Atmosphere<'a> {
     pub fog: Option<&'a FogLights>,
 }
 
+/// Where pixel row `py` (its centre) lies down a box of `dh` rows from row
+/// `y0`, 0 to 1 from its top.
+fn wy_in_box(py: i32, y0: i32, dh: i32) -> f32 {
+    ((py - y0) as f32 + 0.5) / dh.max(1) as f32
+}
+
 /// [`draw_sprites`], with the atmosphere if `atmosphere` is given: each
 /// world sprite in the cloud's shadow at its foot
 /// ([`atmosphere::sprite_cloud`]), toned by its light as the fog tones the
@@ -575,7 +581,7 @@ pub fn draw_sprites_with(
             let rect = (s.x, s.y, s.w, s.h);
             (
                 atmosphere::sprite_cloud(a.noise, rect, s.light, a.time),
-                atmosphere::sprite_fog(a.noise, a.fog, rect, cam.zoom_level()),
+                atmosphere::sprite_fog(a.noise, a.fog, rect, s.stand, cam.zoom_level()),
             )
         });
         let (x0, y0, zoom) = if s.screen {
@@ -605,27 +611,36 @@ pub fn draw_sprites_with(
         // In the atmosphere, the colour lit, toned and graded at its
         // window pixel; else lit by the fog's light, in bytes.
         let shade = |c: [u8; 4], px: i32, py: i32| -> [u8; 4] {
-            match atmo {
+            match atmosphere.zip(atmo) {
                 None => lit(c, s.light),
-                Some((cloud, fog)) => {
+                Some((a, (cloud, fog))) => {
                     let f = [0, 1, 2].map(|k| c[k] as f32 / 255.0);
-                    // Where the pixel lies across the box, 0 to 1.
-                    let u = (px - x0) as f32 + 0.5;
-                    let v = (py - y0) as f32 + 0.5;
-                    let (u, v) = (u / dw.max(1) as f32, v / dh.max(1) as f32);
-                    let veil = fog.veil(u, v, (1.0 - v) * s.h);
+                    let (wx, wy) = (px as f32 + 0.5, py as f32 + 0.5);
+                    // How far the ground under this very pixel rises out
+                    // of the haze; nothing where there is no fog.
+                    let ground = match a.fog {
+                        Some(lights) if fog.on => {
+                            let (sx, sy) = cam.from_window(wx, wy);
+                            atmosphere::ground_known(a.noise, lights, sx, sy)
+                        }
+                        _ => 1.0,
+                    };
+                    // A shadow fades with the ground it lies on; the rest
+                    // into the haze.
+                    let shadow = atmosphere::is_shadow(c);
+                    let above = (1.0 - wy_in_box(py, y0, dh)) * s.h;
+                    let veil = if shadow { 1.0 } else { fog.veil(ground, above) };
                     let o = atmosphere::sprite_colour(
-                        f,
-                        s.light,
-                        cloud,
-                        veil,
-                        fog.haze,
-                        px as f32 + 0.5,
-                        py as f32 + 0.5,
-                        viewport,
+                        f, s.light, cloud, veil, fog.haze, wx, wy, viewport,
                     );
                     let ch = |k: usize| (o[k] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    [ch(0), ch(1), ch(2), c[3]]
+                    let alpha = if shadow && fog.on {
+                        (atmosphere::shadow_alpha(f32::from(c[3]) / 255.0, ground) * 255.0).round()
+                            as u8
+                    } else {
+                        c[3]
+                    };
+                    [ch(0), ch(1), ch(2), alpha]
                 }
             }
         };
@@ -753,6 +768,7 @@ mod tests {
                 slot: u32::MAX,
                 screen: true,
                 light,
+                stand: None,
             };
             draw_sprites(&mut img, &cam, &atlas, &pal, &[s]);
             img
@@ -802,6 +818,7 @@ mod tests {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         };
         draw_sprites(&mut small, &cam, &atlas, &pal, &[s]);
         assert_eq!(small.get(1, 1), one.get(1, 1));
@@ -957,6 +974,7 @@ mod tests {
         };
         let (mut checked, mut covered) = (0, 0);
         let (mut veiled, mut bare) = (0.0f64, 0.0f64);
+        let mut pixels = 0;
         for _ in 0..12 {
             // A third never seen; of the rest, some in sight now.
             let mut fog = sim::Fog::new(w as i32, h as i32);
@@ -1001,6 +1019,7 @@ mod tests {
                         } else {
                             crate::fog::EXPLORED
                         },
+                        stand: None,
                     }
                 })
                 .collect();
@@ -1124,6 +1143,21 @@ mod tests {
                             veiled += far(pa);
                             bare += far(a_bare.get(px, py));
                             covered += 1;
+                            // Pixel by pixel, over ground never seen no
+                            // more than the stand's share of the sprite's
+                            // own colour shows against the haze. The sprite
+                            // drawn bare may lie under a neighbour's
+                            // shadow (half black at most, which fog takes
+                            // off), so what it would be without is at most
+                            // twice that. (The slack: the haze at the
+                            // sprite's foot is not quite the haze here.)
+                            let b = a_bare.get(px, py);
+                            let lit = far(b) + (0..3).map(|k| b[k] as f64).sum::<f64>();
+                            assert!(
+                                far(pa) <= atmosphere::SPRITE_STAND as f64 * lit + 12.0,
+                                "over ground never seen at ({x:.2}, {y:.2}): {pa:?} {b:?} vs haze {haze:?}"
+                            );
+                            pixels += 1;
                         }
                         continue;
                     }
@@ -1142,6 +1176,7 @@ mod tests {
             covered > 500,
             "{covered} sprite pixels over ground never seen"
         );
+        assert!(pixels > 500, "{pixels} sprite pixels checked one by one");
         assert!(
             veiled < bare * 0.8,
             "sprites over ground never seen are faded toward the haze: {veiled} vs {bare}"
@@ -1239,6 +1274,7 @@ mod tests {
             slot: u32::MAX,
             screen: true,
             light: 255,
+            stand: None,
         };
         let atmo = Atmosphere {
             noise: &art.noise,
