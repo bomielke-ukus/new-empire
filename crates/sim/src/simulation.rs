@@ -2808,6 +2808,12 @@ impl Simulation {
                 }
                 self.world.nav[i] = None;
                 if self.within_reach(i, ds) {
+                    // A side with no player has no stockpile: only an
+                    // edited save or scenario makes one. It keeps the load,
+                    // so the ledger still balances.
+                    if me as usize >= self.players.len() {
+                        return;
+                    }
                     if let Some((r, amount)) = self.world.carry[i].take() {
                         self.players[me as usize].deposit(r, amount);
                         self.events.push(Event::Deposited {
@@ -3836,7 +3842,12 @@ impl Simulation {
                 }
             };
             let info = kinds::info(kind);
-            let player = &self.players[owner as usize];
+            // A building of a side with no player — only an edited save or
+            // scenario makes one — has no population to add to: what it
+            // finished waits at the door, paid for, as if housed out.
+            let Some(player) = self.players.get(owner as usize) else {
+                continue;
+            };
             if player.pop + info.pop_cost > player.pop_cap {
                 continue; // Housed out: wait at the door.
             }

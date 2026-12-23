@@ -2842,10 +2842,16 @@ Stated so they are not rediscovered.
   building keeps its shape through the four ages and changes its
   materials and trim; a figure keeps its body and changes its dress. The
   ranged soldiers and the riders have one look in every age.
-- **A save's snapshot is trusted on load** (`app::resume`): the app plays
-  on from it without replaying the log (`save::Save::verify` exists and is
-  not called there). A hand-corrupted snapshot may panic when played on;
-  it is not fuzzed (`docs/09` §11).
+- ~~**A save's snapshot is trusted on load.**~~ Since 2026-12-20 reading a
+  save checks the snapshot's invariants, so an incoherent one is refused
+  on the LOAD GAME screen with the reason, and hand-edited saves are
+  tested on every run (`docs/09` §4.6). That found and fixed a real panic:
+  a building of a player the match does not have crashed on finishing a
+  unit. What remains: the snapshot is checked for *coherence*, not
+  *genuineness*. `Save::verify` would prove it genuine by replaying the
+  match, but takes 5–20 s or more on a long one, so it is not run on load;
+  a consistent world with its stockpile edited still loads. For a
+  single-player game with cheat codes that is a fair trade.
 
 ---
 

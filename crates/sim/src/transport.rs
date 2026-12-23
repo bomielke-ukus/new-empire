@@ -271,8 +271,13 @@ impl Simulation {
                 if !self.sail_to(i, home) {
                     return;
                 }
-                if !self.players[me as usize].pay(&[0, TRADE_LOAD, 0, 0]) {
-                    // Nothing to sell: wait at home for wood.
+                // Nothing to sell: wait at home for wood. A side with no
+                // player (an edited file) has no stockpile to sell from.
+                let paid = self
+                    .players
+                    .get_mut(me as usize)
+                    .is_some_and(|p| p.pay(&[0, TRADE_LOAD, 0, 0]));
+                if !paid {
                     return;
                 }
                 self.world.carry[i] = Some((Resource::Wood, TRADE_LOAD));
@@ -295,6 +300,11 @@ impl Simulation {
             self.world.order[i] = Order::Trade { market, out: false };
         } else {
             if !self.sail_to(i, home) {
+                return;
+            }
+            // A side with no player keeps its gold aboard: there is no
+            // stockpile to put it in, and the ledger still balances.
+            if me as usize >= self.players.len() {
                 return;
             }
             if let Some((r, amount)) = self.world.carry[i].take() {
